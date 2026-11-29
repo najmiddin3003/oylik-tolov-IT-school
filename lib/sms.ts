@@ -133,10 +133,14 @@ export async function previewDailySms(today = todayISO()) {
       else if (!ownerSmsDue(last?.day ?? null, today, settings.sms.ownerEveryDays)) reason = `navbati emas (har ${settings.sms.ownerEveryDays} kunda; oxirgisi ${last?.day})`;
     }
     if (!reason && !count) reason = "to‘lamagan o‘quvchi yo‘q";
+    if (!settings.sms.enabled) reason = reason || "kunlik SMS o‘chirilgan";
     out.push({ name: r.name, role: r.role, teaches: r.teaches, phone: r.phone, scope: own ? "own" : "all", count, willSend: !reason, reason, text: reason ? "" : text });
   }
   return {
     settings: { enabled: settings.sms.enabled, startDay: settings.sms.startDay, ownerEveryDays: settings.sms.ownerEveryDays, sender: settings.sms.sender },
+    /** Boshqa avtomatik SMS'lar: ota-onalarga eslatma va davomat kechikkani haqida o'qituvchiga */
+    parentSmsEnabled: settings.parentSms.enabled,
+    attendanceSmsEnabled: settings.attendanceSms.enabled,
     recipients: out,
   };
 }
