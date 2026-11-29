@@ -599,6 +599,8 @@ const loginAttemptSchema = new Schema(
   {
     ip: { type: String, required: true },
     at: { type: Date, required: true },
+    /** password — noto'g'ri parol; phone — kirish sahifasida raqam tekshiruvi (har biri sanaladi) */
+    kind: { type: String, enum: ["password", "phone"], default: "password" },
   },
   { versionKey: false },
 );

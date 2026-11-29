@@ -6,7 +6,7 @@ import { logActivity } from "@/lib/activity";
 import { getSession, passwordVersion, requireAuth, roleForPassword, setSessionCookie } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
 import { formatUzPhone, normalizeUzPhone } from "@/lib/eskiz";
-import { clearFailedLogins, clientIp, loginBlocked, recordFailedLogin } from "@/lib/login-guard";
+import { clearFailedLogins, clientIp, loginBlocked, phoneCheckBlocked, recordFailedLogin, recordPhoneCheck } from "@/lib/login-guard";
 import { Staff } from "@/lib/models";
 import { cleanOtpInput, OTP_LENGTH } from "@/lib/otp-code";
 import { sendOtp, verifyOtp } from "@/lib/otp";
@@ -143,6 +143,12 @@ export async function checkLoginPhone(prev: CodeState, formData: FormData): Prom
   const phone = normalizeUzPhone(raw);
   if (!phone) return { step: "phone", phone: raw, error: "Telefon raqamni to‘liq kiriting, masalan: 90 123 45 67" };
   try {
+    // Raqamlarni ketma-ket tekshirib, xodimlar ro'yxatini bilib olishning oldini olish
+    const ip = await clientIp();
+    if (await phoneCheckBlocked(ip)) {
+      return { step: "phone", phone: raw, error: "Juda ko‘p urinish bo‘ldi. 15 daqiqadan keyin qayta urinib ko‘ring." };
+    }
+    await recordPhoneCheck(ip);
     const staff = await findStaffByPhone(phone);
     if (staff?.status === "active" && staff.passwordHash) return { step: "password", phone };
     if (staff?.status === "disabled") return { step: "phone", phone: raw, error: "Kirishingiz o‘chirilgan. Rahbarga murojaat qiling." };
