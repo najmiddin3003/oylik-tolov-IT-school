@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
-import { CalendarX2, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Clock, GraduationCap, Info, MessageCircleQuestion, Users } from "lucide-react";
+import { AlarmClock, CalendarX2, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, Clock, GraduationCap, Info, MessageCircleQuestion, Users } from "lucide-react";
 import { AccordionCard } from "@/components/AccordionCard";
 import { AttendanceForm, GroupDetails } from "@/components/AttendanceForm";
 import { FilterForm } from "@/components/FilterForm";
@@ -56,16 +56,21 @@ async function AttendanceView({ searchParams }: { searchParams: PageProps<"/davo
   const selected = courseOptions.some(([k]) => k === kurs) ? kurs : "";
   const groups = selected ? allGroups.filter((g) => courseKey(g.course) === selected) : allGroups;
   const showTeacher = role !== "teacher";
+  // Shu kuni kech qolganlar (kurs filtri bo'yicha) — dars vaqti bo'yicha
+  const late = groups.flatMap((g) =>
+    g.students.flatMap((s) => (g.marks[s.id]?.status === "late" ? [{ id: s.id, name: s.name, start: g.start, end: g.end, course: g.course, teacherName: g.teacherName, note: g.marks[s.id].note }] : [])),
+  );
 
   const totals = groups.reduce(
     (t, g) => ({
       students: t.students + g.summary.total,
       present: t.present + g.summary.present,
+      late: t.late + g.summary.late,
       absent: t.absent + g.summary.absent,
       excused: t.excused + g.summary.excused,
       pending: t.pending + (attendanceOpen(date, g.start, clock) && g.summary.missing ? 1 : 0),
     }),
-    { students: 0, present: 0, absent: 0, excused: 0, pending: 0 },
+    { students: 0, present: 0, late: 0, absent: 0, excused: 0, pending: 0 },
   );
   const href = (d: string) => {
     const q = new URLSearchParams({ ...(d === today ? {} : { sana: d }), ...(courseOptions.length > 1 ? { kurs: selected || ALL } : {}) }).toString();
@@ -77,7 +82,7 @@ async function AttendanceView({ searchParams }: { searchParams: PageProps<"/davo
       <PageHeader
         eyebrow="Davomat"
         title={isToday ? "Bugungi davomat" : `${WEEKDAY_NAMES[weekdayOfIso(date) - 1]}, ${formatDate(date)}`}
-        subtitle={`${isToday ? `${WEEKDAY_NAMES[clock.weekday - 1]}, ${formatDate(date)}. ` : ""}Har bir guruh davomati dars boshlanganidan 30 daqiqa o‘tib ochiladi. «Kelmadi» va «Sababli» uchun izoh majburiy.`}
+        subtitle={`${isToday ? `${WEEKDAY_NAMES[clock.weekday - 1]}, ${formatDate(date)}. ` : ""}Har bir guruh davomati dars boshlanganidan 30 daqiqa o‘tib ochiladi. «Kelmadi» va «Sababli» uchun izoh majburiy, «Kech qoldi» uchun — ixtiyoriy.`}
         actions={
           <FilterForm action="/davomat" className="flex flex-wrap items-center gap-2">
             <Link href={href(shiftDay(date, -1))} className={cx(btn.outline, "px-3")} aria-label="Oldingi kun" scroll={false}>
@@ -120,6 +125,7 @@ async function AttendanceView({ searchParams }: { searchParams: PageProps<"/davo
             {groups.length} ta guruh · {totals.students} ta o‘quvchi
           </Tag>
           <Tag tone="emerald">Keldi: {totals.present}</Tag>
+          {totals.late ? <Tag tone="orange">Kech qoldi: {totals.late}</Tag> : null}
           <Tag tone="rose">Kelmadi: {totals.absent}</Tag>
           <Tag tone="amber">Sababli: {totals.excused}</Tag>
           {totals.pending ? <Tag tone="rose">Davomat qilinmagan guruhlar: {totals.pending}</Tag> : null}
@@ -156,6 +162,45 @@ async function AttendanceView({ searchParams }: { searchParams: PageProps<"/davo
           defaultOpen={followUps.length <= ACCORDION_OPEN_MAX}
         >
           <FollowUpList items={followUps} role={role} />
+        </AccordionCard>
+      ) : null}
+
+      {late.length ? (
+        <AccordionCard
+          id="kech-qolganlar"
+          className="mb-5 border-orange-200/80"
+          icon={<AlarmClock className="size-5 text-orange-600" aria-hidden />}
+          title="Kech qolganlar"
+          count={late.length}
+          tone="orange"
+          subtitle={`${isToday ? "Bugun" : formatDate(date)} darsga kechikib kelgan o‘quvchilar`}
+          preview={previewNames(late.map((l) => l.name))}
+          defaultOpen={late.length <= ACCORDION_OPEN_MAX}
+        >
+          <ul className="divide-y divide-line-soft">
+            {late.map((l) => (
+              <li key={`${l.id}-${l.start}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 sm:px-6">
+                <span className="num inline-flex h-8 items-center gap-1.5 rounded-lg bg-orange-50 px-2.5 text-[13px] font-semibold text-orange-700">
+                  <Clock className="size-3.5" aria-hidden />
+                  {l.start}–{l.end}
+                </span>
+                <span className="min-w-[10rem] flex-1">
+                  {/* Administratorda o'quvchi profili yo'q — to'lov oynasi (FollowUps'dagi kabi) */}
+                  <Link
+                    href={role === "admin" ? `/payments?student=${l.id}#yangi-tolov` : `/students/${l.id}`}
+                    className="block truncate text-[15px] font-medium text-ink-900 hover:text-brand-600"
+                  >
+                    {l.name}
+                  </Link>
+                  <span className="block truncate text-[13px] text-ink-500">
+                    {l.course || "Kursi yo‘q"}
+                    {showTeacher && l.teacherName ? ` · ${l.teacherName}` : ""}
+                  </span>
+                </span>
+                {l.note ? <span className="text-sm text-ink-600">{l.note}</span> : <span className="text-sm text-ink-300">izohsiz</span>}
+              </li>
+            ))}
+          </ul>
         </AccordionCard>
       ) : null}
 
@@ -262,6 +307,7 @@ function GroupSummary({
           <Tag tone="amber">{s.missing} ta belgilanmagan</Tag>
         )}
         {s.present ? <Tag tone="emerald">{ATTENDANCE_LABEL.present}: {s.present}</Tag> : null}
+        {s.late ? <Tag tone="orange">{ATTENDANCE_LABEL.late}: {s.late}</Tag> : null}
         {s.absent ? <Tag tone="rose">{ATTENDANCE_LABEL.absent}: {s.absent}</Tag> : null}
         {s.excused ? <Tag tone="amber">{ATTENDANCE_LABEL.excused}: {s.excused}</Tag> : null}
         <span className="ml-1 inline-flex size-9 items-center justify-center rounded-full bg-slate-100 text-ink-600 transition group-open/d:rotate-180" aria-hidden>
@@ -272,7 +318,7 @@ function GroupSummary({
   );
 }
 
-/** Qilingan guruhda: kelmagan va sababli o'quvchilar izohi (yig'iq holatda ham ko'rinadi). */
+/** Qilingan guruhda: kech qolgan, kelmagan va sababli o'quvchilar izohi (yig'iq holatda ham ko'rinadi). */
 function AbsentNotes({ g }: { g: AttendanceDayGroup }) {
   const rows = g.students.flatMap((s) => {
     const m = g.marks[s.id];
@@ -285,8 +331,8 @@ function AbsentNotes({ g }: { g: AttendanceDayGroup }) {
       {rows.map(({ s, m }) => (
         <li key={s.id} className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-medium text-ink-800">{s.name}</span>
-          <Tag tone={m.status === "absent" ? "rose" : "amber"}>{ATTENDANCE_LABEL[m.status]}</Tag>
-          <span className="text-ink-600">{m.note}</span>
+          <Tag tone={m.status === "absent" ? "rose" : m.status === "late" ? "orange" : "amber"}>{ATTENDANCE_LABEL[m.status]}</Tag>
+          {m.note ? <span className="text-ink-600">{m.note}</span> : null}
         </li>
       ))}
     </ul>

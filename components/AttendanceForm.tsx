@@ -1,6 +1,6 @@
 "use client";
 
-// Bitta guruh davomati: har bir o'quvchi — Keldi / Kelmadi / Sababli. «Kelmadi» va «Sababli» uchun izoh majburiy.
+// Bitta guruh davomati: har bir o'quvchi — Keldi / Kech qoldi / Kelmadi / Sababli («Kech qoldi» izohi ixtiyoriy). «Kelmadi» va «Sababli» uchun izoh majburiy.
 // Davomat dars boshlanganidan 30 daqiqa o'tib ochiladi (bugun); o'tgan kunlar uchun — istalgan vaqtda.
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
@@ -13,6 +13,7 @@ import {
   ATTENDANCE_STATUSES,
   attendanceOpen,
   needsNote,
+  takesNote,
   validateAttendance,
   type AttendanceStatus,
 } from "@/lib/attendance-rules";
@@ -41,6 +42,7 @@ export function GroupDetails({ defaultOpen, summary, children }: { defaultOpen: 
 
 const TONE: Record<AttendanceStatus, { on: string; off: string }> = {
   present: { on: "bg-emerald-600 text-white ring-emerald-600", off: "text-emerald-700 ring-emerald-200 hover:bg-emerald-50" },
+  late: { on: "bg-orange-500 text-white ring-orange-500", off: "text-orange-700 ring-orange-200 hover:bg-orange-50" },
   absent: { on: "bg-rose-600 text-white ring-rose-600", off: "text-rose-700 ring-rose-200 hover:bg-rose-50" },
   excused: { on: "bg-amber-500 text-white ring-amber-500", off: "text-amber-800 ring-amber-200 hover:bg-amber-50" },
 };
@@ -150,14 +152,14 @@ export function AttendanceForm({
                       {s.seq ? <span className="num block text-xs text-ink-400">{studentCode(s.seq)}</span> : null}
                     </span>
                   </div>
-                  <div role="radiogroup" aria-label={`${s.name} — davomat`} data-field={`status_${s.id}`} className="grid w-full grid-cols-3 gap-1.5 sm:w-auto">
+                  <div role="radiogroup" aria-label={`${s.name} — davomat`} data-field={`status_${s.id}`} className="grid w-full grid-cols-2 gap-1.5 sm:w-auto sm:grid-cols-4">
                     {ATTENDANCE_STATUSES.map((st) => {
                       const on = m.status === st;
                       return (
                         <label
                           key={st}
                           className={cx(
-                            "flex h-10 cursor-pointer items-center justify-center rounded-xl px-3 text-sm font-semibold ring-1 ring-inset transition has-[:focus-visible]:ring-2 sm:min-w-24",
+                            "flex h-10 cursor-pointer items-center justify-center whitespace-nowrap rounded-xl px-3 text-sm font-semibold ring-1 ring-inset transition has-[:focus-visible]:ring-2 sm:min-w-24",
                             on ? TONE[st].on : cx("bg-surface", TONE[st].off),
                           )}
                         >
@@ -176,7 +178,7 @@ export function AttendanceForm({
                   </div>
                 </div>
                 {statusErr ? <p className="mt-1.5 text-xs font-medium text-rose-600">{statusErr}</p> : null}
-                {m.status && needsNote(m.status) ? (
+                {m.status && takesNote(m.status) ? (
                   <div className="mt-2.5 sm:pl-[52px]">
                     <input
                       name={`note_${s.id}`}
@@ -184,11 +186,17 @@ export function AttendanceForm({
                       value={m.note}
                       onChange={(e) => set(s.id, { note: e.target.value })}
                       maxLength={ATTENDANCE_NOTE_MAX}
-                      required
-                      aria-required
+                      required={needsNote(m.status)}
+                      aria-required={needsNote(m.status)}
                       aria-invalid={!!noteErr}
                       aria-label={`${s.name} — izoh`}
-                      placeholder={m.status === "excused" ? "Sababi (majburiy): kasal, oilaviy sabab…" : "Izoh (majburiy): nega kelmadi, kim bilan gaplashildi…"}
+                      placeholder={
+                        m.status === "late"
+                          ? "Izoh (ixtiyoriy): necha daqiqa kechikdi, nima uchun…"
+                          : m.status === "excused"
+                            ? "Sababi (majburiy): kasal, oilaviy sabab…"
+                            : "Izoh (majburiy): nega kelmadi, kim bilan gaplashildi…"
+                      }
                       className={cx(inputCls, "h-10 text-sm", noteErr && "border-rose-300 ring-4 ring-rose-500/10")}
                     />
                     {noteErr ? <p className="mt-1 text-xs font-medium text-rose-600">{noteErr}</p> : null}

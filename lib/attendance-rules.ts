@@ -2,11 +2,12 @@
 import { courseKey } from "./courses";
 import { fromMinutes, lessonOn, toMinutes, type Clock, type Lesson } from "./schedule";
 
-export const ATTENDANCE_STATUSES = ["present", "absent", "excused"] as const;
+export const ATTENDANCE_STATUSES = ["present", "late", "absent", "excused"] as const;
 export type AttendanceStatus = (typeof ATTENDANCE_STATUSES)[number];
 
 export const ATTENDANCE_LABEL: Record<AttendanceStatus, string> = {
   present: "Keldi",
+  late: "Kech qoldi",
   absent: "Kelmadi",
   excused: "Sababli",
 };
@@ -19,9 +20,19 @@ export function isAttendanceStatus(v: unknown): v is AttendanceStatus {
   return typeof v === "string" && (ATTENDANCE_STATUSES as readonly string[]).includes(v);
 }
 
-/** «Kelmadi» va «Sababli» — izoh majburiy. */
+/** «Kelmadi» va «Sababli» — izoh majburiy («Kech qoldi» — ixtiyoriy, masalan: «15 daqiqa»). */
 export function needsNote(status: AttendanceStatus): boolean {
+  return status === "absent" || status === "excused";
+}
+
+/** Izoh maydoni ko'rsatiladimi va saqlanadimi: «Keldi»dan boshqa hammasida. */
+export function takesNote(status: AttendanceStatus): boolean {
   return status !== "present";
+}
+
+/** Darsda bo'lgan («Keldi» yoki «Kech qoldi»). */
+export function attended(status: AttendanceStatus | null | undefined): boolean {
+  return status === "present" || status === "late";
 }
 
 /** Davomat ochiladigan vaqt: "14:00" -> "14:30". */
@@ -101,9 +112,9 @@ export function validateAttendance(ids: string[], marks: Record<string, Attendan
 
 export type AttendanceSummary = Record<AttendanceStatus, number> & { total: number; missing: number };
 
-/** Guruh bo'yicha: nechtasi keldi / kelmadi / sababli va nechtasi hali belgilanmagan. */
+/** Guruh bo'yicha: nechtasi keldi / kech qoldi / kelmadi / sababli va nechtasi hali belgilanmagan. */
 export function attendanceSummary(ids: string[], statusOf: (id: string) => AttendanceStatus | null | undefined): AttendanceSummary {
-  const out: AttendanceSummary = { present: 0, absent: 0, excused: 0, total: ids.length, missing: 0 };
+  const out: AttendanceSummary = { present: 0, late: 0, absent: 0, excused: 0, total: ids.length, missing: 0 };
   for (const id of ids) {
     const s = statusOf(id);
     if (s) out[s]++;

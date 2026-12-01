@@ -51,7 +51,7 @@ const topicsFor = (p: Prefs, family: ExamFamily): ExamTopic[] => {
 /** Ro'yxat qatori: o'quvchi va uning shu kungi darsi */
 type Row = ExamStudentRow & { start: string; end: string; course: string; teacherName: string };
 
-const ATT_TEXT = { present: "Keldi", absent: "Kelmadi", excused: "Sababli" } as const;
+const ATT_TEXT = { present: "Keldi", late: "Kech qoldi", absent: "Kelmadi", excused: "Sababli" } as const;
 const isAway = (r: Row) => r.attendance === "absent" || r.attendance === "excused";
 /** 7.5 -> "7,5" */
 const fmt = (n: number) => String(n).replace(".", ",");

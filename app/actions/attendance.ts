@@ -1,19 +1,21 @@
 "use server";
 
-// Davomat: guruhdagi har bir o'quvchi — keldi / kelmadi / sababli. «Kelmadi» va «Sababli» uchun izoh majburiy.
+// Davomat: guruhdagi har bir o'quvchi — keldi / kech qoldi / kelmadi / sababli. «Kelmadi» va «Sababli» uchun izoh majburiy.
 import mongoose from "mongoose";
 import { logActivity } from "@/lib/activity";
 import { dataChanged } from "@/lib/after-change";
 import {
   ATTENDANCE_LABEL,
   ATTENDANCE_NOTE_MAX,
+  ATTENDANCE_STATUSES,
   attendanceOpen,
   attendanceOpensAt,
   attendanceSummary,
   isAttendanceStatus,
-  needsNote,
+  takesNote,
   validateAttendance,
   type AttendanceMark,
+  type AttendanceStatus,
 } from "@/lib/attendance-rules";
 import { requireRole } from "@/lib/auth";
 import { connectDB } from "@/lib/db";
@@ -74,7 +76,7 @@ export async function saveAttendance(_prev: FormState, fd: FormData): Promise<Fo
           update: {
             $set: {
               status,
-              note: needsNote(status) ? m.note : "",
+              note: takesNote(status) ? m.note : "",
               start,
               end,
               group: s.group ?? "",
@@ -89,9 +91,9 @@ export async function saveAttendance(_prev: FormState, fd: FormData): Promise<Fo
     { ordered: false },
   );
 
-  const sum = attendanceSummary(ids, (id) => (isAttendanceStatus(marks[id]?.status) ? (marks[id].status as "present" | "absent" | "excused") : null));
+  const sum = attendanceSummary(ids, (id) => (isAttendanceStatus(marks[id]?.status) ? (marks[id].status as AttendanceStatus) : null));
   const course = students[0]?.group?.trim() || "guruh";
-  const counts = (["present", "absent", "excused"] as const)
+  const counts = ATTENDANCE_STATUSES
     .filter((k) => sum[k])
     .map((k) => `${ATTENDANCE_LABEL[k].toLowerCase()} ${sum[k]}`)
     .join(", ");
