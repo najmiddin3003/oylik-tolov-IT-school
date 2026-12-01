@@ -62,6 +62,9 @@ test("davomat: holat tanlanishi shart, «Kelmadi» va «Sababli» da izoh majbur
   assert.equal(needsNote("present"), false);
   assert.equal(needsNote("absent"), true);
   assert.equal(needsNote("excused"), true);
+  assert.equal(needsNote("late"), false, "«Kech qoldi» — izoh ixtiyoriy");
+  assert.deepEqual(validateAttendance(["a"], { a: { status: "late", note: "" } }), {}, "kech qolganga izohsiz ham bo'ladi");
+  assert.deepEqual(attendanceSummary(["a", "b"], (id) => (id === "a" ? "late" : "present")), { present: 1, late: 1, absent: 0, excused: 0, total: 2, missing: 0 });
   const errors = validateAttendance(["a", "b", "c", "d", "e"], {
     a: { status: "present", note: "" },
     b: { status: "absent", note: "   " },
@@ -74,7 +77,7 @@ test("davomat: holat tanlanishi shart, «Kelmadi» va «Sababli» da izoh majbur
   assert.deepEqual(validateAttendance(["a"], { a: { status: "absent", note: "Telefon qilindi, kasal" } }), {});
 
   const marks: Record<string, "present" | "absent" | "excused"> = { a: "present", b: "absent", c: "present" };
-  assert.deepEqual(attendanceSummary(["a", "b", "c", "d"], (id) => marks[id]), { present: 2, absent: 1, excused: 0, total: 4, missing: 1 });
+  assert.deepEqual(attendanceSummary(["a", "b", "c", "d"], (id) => marks[id]), { present: 2, late: 0, absent: 1, excused: 0, total: 4, missing: 1 });
 });
 
 test("davomat: kelmagan o'quvchi sababi keyingi dars boshlanishi bilan so'raladi", async () => {

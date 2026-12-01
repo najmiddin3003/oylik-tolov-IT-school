@@ -14,6 +14,7 @@ const TONES = {
   amber: "bg-amber-100 text-amber-800",
   rose: "bg-rose-100 text-rose-700",
   emerald: "bg-emerald-100 text-emerald-700",
+  orange: "bg-orange-100 text-orange-700",
 } as const;
 
 export type AccordionTone = keyof typeof TONES;

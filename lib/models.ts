@@ -389,7 +389,7 @@ const attendanceSchema = new Schema(
     end: { type: String, default: "" },
     group: { type: String, default: "" },
     teacher: { type: Schema.Types.ObjectId, ref: "Staff", default: null },
-    status: { type: String, enum: ["present", "absent", "excused"], required: true },
+    status: { type: String, enum: ["present", "late", "absent", "excused"], required: true },
     /** «Kelmadi» va «Sababli» uchun izoh (majburiy) */
     note: { type: String, trim: true, default: "", maxlength: 300 },
     markedByRole: { type: String, enum: ["owner", "admin", "teacher"], required: true },

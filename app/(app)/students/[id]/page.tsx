@@ -122,9 +122,10 @@ async function StudentView({
   const byMonth = new Map<string, typeof payments>();
   for (const p of payments) byMonth.set(p.month, [...(byMonth.get(p.month) ?? []), p]);
   const listFeeNow = feeSteps.filter((f) => compareMonths(f.from, now) <= 0).at(-1)?.fee ?? student.monthlyFee;
-  const att = { present: 0, absent: 0, excused: 0 };
+  const att = { present: 0, late: 0, absent: 0, excused: 0 };
   for (const r of attendance) att[r.status]++;
-  const attPct = attendance.length ? Math.round((att.present / attendance.length) * 100) : null;
+  // Davomat foizi: darsda bo'lganlari («Keldi» va «Kech qoldi»)
+  const attPct = attendance.length ? Math.round(((att.present + att.late) / attendance.length) * 100) : null;
   const tel = (v: string) => `tel:${v.replace(/[^\d+]/g, "")}`;
 
   return (
@@ -554,7 +555,7 @@ function Info({ label, value }: { label: string; value: ReactNode }) {
 function AttendanceCard({ rows }: { rows: StudentAttendanceRow[] }) {
   const count = (st: StudentAttendanceRow["status"]) => rows.filter((r) => r.status === st).length;
   const misses = rows.filter((r) => r.status !== "present");
-  const DOT = { present: "bg-emerald-500", absent: "bg-rose-500", excused: "bg-amber-400" } as const;
+  const DOT = { present: "bg-emerald-500", late: "bg-orange-400", absent: "bg-rose-500", excused: "bg-amber-400" } as const;
   if (!rows.length) {
     return (
       <Card className="overflow-hidden">
@@ -567,7 +568,7 @@ function AttendanceCard({ rows }: { rows: StudentAttendanceRow[] }) {
     <AccordionCard
       title="Davomat"
       subtitle={`Oxirgi ${rows.length} ta dars`}
-      preview={`Keldi ${count("present")} · Kelmadi ${count("absent")} · Sababli ${count("excused")}`}
+      preview={`Keldi ${count("present")}${count("late") ? ` · Kech qoldi ${count("late")}` : ""} · Kelmadi ${count("absent")} · Sababli ${count("excused")}`}
       defaultOpen={misses.length <= ACCORDION_OPEN_MAX}
     >
         <div className="px-5 py-4 sm:px-6">
@@ -582,6 +583,7 @@ function AttendanceCard({ rows }: { rows: StudentAttendanceRow[] }) {
           </div>
           <p className="num mt-3 flex flex-wrap gap-1.5">
             <Tag tone="emerald">Keldi: {count("present")}</Tag>
+            {count("late") ? <Tag tone="orange">Kech qoldi: {count("late")}</Tag> : null}
             <Tag tone="rose">Kelmadi: {count("absent")}</Tag>
             <Tag tone="amber">Sababli: {count("excused")}</Tag>
           </p>
@@ -590,7 +592,7 @@ function AttendanceCard({ rows }: { rows: StudentAttendanceRow[] }) {
               {misses.slice(0, 12).map((r) => (
                 <li key={r.date} className="flex flex-wrap items-baseline gap-x-2">
                   <span className="num w-24 shrink-0 text-ink-500">{formatDate(r.date)}</span>
-                  <span className={cx("font-medium", r.status === "absent" ? "text-rose-600" : "text-amber-700")}>{ATTENDANCE_LABEL[r.status]}</span>
+                  <span className={cx("font-medium", r.status === "absent" ? "text-rose-600" : r.status === "late" ? "text-orange-600" : "text-amber-700")}>{ATTENDANCE_LABEL[r.status]}</span>
                   {r.note ? <span className="min-w-0 text-ink-600">— {r.note}</span> : null}
                 </li>
               ))}
