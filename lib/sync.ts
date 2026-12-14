@@ -1,7 +1,8 @@
 // Google Sheets bilan saytdagi to'lovlarni solishtirish va natijani bazaga yozish.
-import { compareRecords, mismatchKey, parseSheet, type MismatchResult, type SheetWindow } from "./compare";
+import { compareRecords, mismatchKey, parseSheet, siteLoadRange, type MismatchResult } from "./compare";
+import { isCurrentStudent } from "./enrollment";
 import { hasPaymentInMonth, importFromRun } from "./importer";
-import { LIVE } from "./ledger";
+import { endIsoOf, LIVE } from "./ledger";
 import { Payment, Student, SyncIgnore, SyncRun } from "./models";
 import { archiveIfDueLocked, trackSheetRows } from "./sheet-archive";
 import { getSettings } from "./settings";
@@ -14,18 +15,18 @@ export type SyncTrigger = "auto" | "cron" | "manual";
 const KEEP_RUNS = 60;
 const DAY_MS = 24 * 3600_000;
 
-/** Jadval qamragan davrdagi saytdagi to'lovlar. */
-async function loadSitePayments(window: SheetWindow | null) {
-  if (!window) return [];
+/** Saytdagi to'lovlar: jadval davri va uning atrofi (lib/compare.ts → siteLoadRange). */
+async function loadSitePayments(range: ReturnType<typeof siteLoadRange>) {
+  if (!range) return [];
   // Arxivlangan to'lovlar solishtirishda ham hisobga olinmaydi
   const filter =
-    window.basis === "month"
-      ? { ...LIVE, month: { $gte: window.monthFrom, $lte: window.monthTo } }
+    range.basis === "month"
+      ? { ...LIVE, month: { $gte: range.monthFrom, $lte: range.monthTo } }
       : {
           ...LIVE,
           paidAt: {
-            $gte: isoToDate(window.dateFrom)!,
-            $lt: new Date(isoToDate(window.dateTo)!.getTime() + DAY_MS),
+            $gte: isoToDate(range.dateFrom)!,
+            $lt: new Date(isoToDate(range.dateTo)!.getTime() + DAY_MS),
           },
         };
   const docs = await Payment.find(filter, { student: 1, month: 1, paidAt: 1, amount: 1 }).lean();
@@ -127,8 +128,8 @@ export async function runSync(trigger: SyncTrigger): Promise<SyncOutcome | null>
       }
 
       const [students, payments] = await Promise.all([
-        Student.find({}, { fullName: 1, phone: 1, parentPhone: 1, group: 1, sheetNames: 1 }).lean(),
-        loadSitePayments(parsed.window),
+        Student.find({}, { fullName: 1, phone: 1, parentPhone: 1, group: 1, sheetNames: 1, active: 1, endDate: 1 }).lean(),
+        loadSitePayments(siteLoadRange(parsed.records, parsed.window, today)),
       ]);
 
       const cmp = compareRecords(
@@ -140,6 +141,7 @@ export async function runSync(trigger: SyncTrigger): Promise<SyncOutcome | null>
           parentPhone: s.parentPhone ?? "",
           group: s.group ?? "",
           aliases: s.sheetNames ?? [],
+          current: isCurrentStudent(s, endIsoOf(s), today),
         })),
         payments,
         { window: parsed.window, courseFilter: settings.courseFilter },
@@ -195,7 +197,7 @@ export async function runSync(trigger: SyncTrigger): Promise<SyncOutcome | null>
         // Ehtiyot: saytda shu o'quvchining shu oyga tegishli to'lovi jadval oralig'idan tashqarida bo'lsa
         // (masalan, saytga boshqa kuni kiritilgan) — ikki marta yozilmasligi uchun avtomatik qo'shilmaydi.
         if (await hasPaymentInMonth(String(m.studentId), m.month)) {
-          const extra = "Saytda shu oy uchun boshqa sanada to‘lov bor — avtomatik qo‘shilmadi, tekshirib ko‘ring";
+          const extra = m.note ? "avtomatik qo‘shilmadi" : "Saytda shu oy uchun boshqa sanada to‘lov bor — avtomatik qo‘shilmadi, tekshirib ko‘ring";
           await SyncRun.updateOne(
             { _id: run._id, "mismatches._id": m._id },
             { $set: { "mismatches.$.note": m.note ? `${m.note}. ${extra}` : extra } },

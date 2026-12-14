@@ -114,30 +114,58 @@ function expandYear(y: number): number {
   return y < 100 ? 2000 + y : y;
 }
 
+/** "/" bilan yozilgan sanalar tartibi: kun/oy/yil (o'zbek, rus) yoki oy/kun/yil (AQSh — Sheets standarti). */
+export type SlashDateOrder = "dmy" | "mdy";
+
+const SLASH_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/;
+
+/**
+ * Ustundagi "/" li sanalar qaysi tartibda: birinchi son 12 dan katta bo'lgan qator bo'lsa — kun/oy, ikkinchisi
+ * katta bo'lsa — oy/kun (ko'pchiligi bo'yicha). Bilinmasa — null (har bir katak alohida taxmin qilinadi).
+ * "07/12/2026" kabi sanani 7-dekabr yoki 12-iyul deb o'qish ustundagi boshqa sanalarga qarab hal qilinadi.
+ */
+export function detectSlashOrder(cells: readonly string[]): SlashDateOrder | null {
+  let dmy = 0;
+  let mdy = 0;
+  for (const c of cells) {
+    const m = SLASH_DATE.exec(String(c ?? "").trim());
+    if (!m) continue;
+    if (Number(m[1]) > 12) dmy++;
+    else if (Number(m[2]) > 12) mdy++;
+  }
+  if (dmy === mdy) return null;
+  return dmy > mdy ? "dmy" : "mdy";
+}
+
+function daysInMonth(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
 /**
  * Sana katagini "YYYY-MM-DD" ga aylantiradi.
- * Qo'llab-quvvatlanadi: 09.10.2026, 9.10.26, 2026-10-09, 10/9/2026 (AQSh formati, Sheets standarti),
+ * Qo'llab-quvvatlanadi: 09.10.2026, 9.10.26, 09-10-2026, 2026-10-09, 10/9/2026 (AQSh formati, Sheets standarti),
  * 25/10/2026 (birinchi son 12 dan katta bo'lsa — kun/oy), "2026-10-09 14:30".
+ * `order` — ustun bo'yicha aniqlangan "/" tartibi (detectSlashOrder). Mavjud bo'lmagan kun (31.11) — null.
  */
-export function parseDateCell(raw: string | null | undefined): string | null {
+export function parseDateCell(raw: string | null | undefined, order?: SlashDateOrder | null): string | null {
   const s = String(raw ?? "").trim();
   if (!s) return null;
   let y: number, m: number, d: number;
   let match = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(s);
   if (match) {
     [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
-  } else if ((match = /^(\d{1,2})\.(\d{1,2})\.(\d{2,4})/.exec(s))) {
+  } else if ((match = /^(\d{1,2})[.-](\d{1,2})[.-](\d{2,4})/.exec(s))) {
     [d, m, y] = [Number(match[1]), Number(match[2]), expandYear(Number(match[3]))];
-  } else if ((match = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/.exec(s))) {
+  } else if ((match = SLASH_DATE.exec(s))) {
     const a = Number(match[1]);
     const b = Number(match[2]);
     y = expandYear(Number(match[3]));
-    if (a > 12) [d, m] = [a, b];
+    if (a > 12 || (order === "dmy" && b <= 12)) [d, m] = [a, b];
     else [m, d] = [a, b];
   } else {
     return null;
   }
-  if (!validYear(y) || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  if (!validYear(y) || m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m)) return null;
   return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 

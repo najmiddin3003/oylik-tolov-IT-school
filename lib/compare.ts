@@ -1,7 +1,8 @@
 // Sheets qatorlari bilan saytdagi to'lovlarni solishtirish (sof funksiyalar — bazaga murojaat yo'q).
 import type { MismatchKind } from "./models";
-import { nameKey, nameSimilarity, normalizeText, parseAmount, parseDateCell, parseMonthCell, phoneKey } from "./normalize";
-import { compareMonths } from "./time";
+import { courseAbbreviates, sameCourse } from "./courses";
+import { detectSlashOrder, looseNameKey, nameKey, nameSimilarity, normalizeText, parseAmount, parseDateCell, parseMonthCell, phoneKey } from "./normalize";
+import { compareMonths, formatMoney } from "./time";
 
 export type ColumnNames = {
   name: string;
@@ -161,6 +162,23 @@ export type ParseOptions = {
   courseFilter?: string;
 };
 
+/**
+ * Jadval davrini belgilaydigan qiymatlar (tartiblangan): qatorlari kam bo'lgan «begona» oylar tashlanadi — masalan,
+ * dekabr jadvalida xato yozilgan «07.12.2025» yoki «07.11.2026» bitta qator davrni bir yilga / oldingi oyga cho'zib,
+ * o'sha oylardagi saytdagi barcha to'lovlarni «Sheets'da yo'q» qilib yubormasin. Oyning qatorlari eng ko'p qatorli
+ * oyning choragidan oshmasa — begona. Begona qatorlar baribir solishtiriladi (davrga kirmaydi, xolos).
+ */
+export function mainPeriodKeys(keys: string[]): string[] {
+  const perMonth = new Map<string, number>();
+  for (const k of keys) perMonth.set(k.slice(0, 7), (perMonth.get(k.slice(0, 7)) ?? 0) + 1);
+  if (!perMonth.size) return [];
+  const most = Math.max(...perMonth.values());
+  const months = [...perMonth].filter(([, n]) => n === most || n * 4 > most).map(([m]) => m).sort();
+  const from = months[0];
+  const to = months[months.length - 1];
+  return keys.filter((k) => k.slice(0, 7) >= from && k.slice(0, 7) <= to).sort();
+}
+
 export function parseSheet(rows: string[][], columns: ColumnNames, opts: ParseOptions): ParsedSheet {
   const skipped: ParsedSheet["skipped"] = [];
   const empty = (basis: SheetBasis, missingColumns: string[]): ParsedSheet => ({
@@ -204,8 +222,9 @@ export function parseSheet(rows: string[][], columns: ColumnNames, opts: ParseOp
   let filteredOut = 0;
   const rowsByCourse: Record<string, number> = {};
   const filteredByCourse: Record<string, number> = {};
-  let minKey = ""; // davr: basis=date — sana, basis=month — oy
-  let maxKey = "";
+  const periodKeys: string[] = []; // davr: basis=date — sana, basis=month — oy
+  // "07/12/2026" — 7-dekabrmi yoki 12-iyulmi: ustundagi boshqa sanalarga qarab
+  const slashOrder = idx.date === -1 ? null : detectSlashOrder(rows.slice(headerIdx + 1).map((r) => String(r?.[idx.date] ?? "")));
 
   for (let r = headerIdx + 1; r < rows.length; r++) {
     const row = rows[r] ?? [];
@@ -213,7 +232,7 @@ export function parseSheet(rows: string[][], columns: ColumnNames, opts: ParseOp
     const rowNo = r + 1;
     if (row.every((c) => !String(c ?? "").trim())) continue; // bo'sh qator
 
-    const date = parseDateCell(cell(idx.date)) ?? "";
+    const date = parseDateCell(cell(idx.date), slashOrder) ?? "";
     const yearHint = date ? Number(date.slice(0, 4)) : opts.fallbackYear;
     const month =
       basis === "month"
@@ -222,10 +241,7 @@ export function parseSheet(rows: string[][], columns: ColumnNames, opts: ParseOp
 
     // Davr butun jadval bo'yicha (filtrdan oldin): jadval qaysi sanagacha yuritilganini bildiradi
     const key = basis === "date" ? date : month;
-    if (key) {
-      if (!minKey || key < minKey) minKey = key;
-      if (!maxKey || key > maxKey) maxKey = key;
-    }
+    if (key) periodKeys.push(key);
 
     const name = cell(idx.name);
     if (tokens.length && !matchesCourse(cell(idx.course), tokens)) {
@@ -282,7 +298,10 @@ export function parseSheet(rows: string[][], columns: ColumnNames, opts: ParseOp
   }
 
   let window: SheetWindow | null = null;
-  if (minKey) {
+  const main = mainPeriodKeys(periodKeys);
+  if (main.length) {
+    const minKey = main[0];
+    const maxKey = main[main.length - 1];
     if (basis === "date") {
       const dateFrom = `${minKey.slice(0, 7)}-01`;
       const dateTo = maxKey > opts.today ? opts.today : maxKey;
@@ -305,6 +324,8 @@ export type SiteStudent = {
   group: string;
   /** Sheets'da boshqacha yozilgan ismlari (o'quvchiga qo'lda bog'langan) — shu ism bilan ham topiladi */
   aliases?: string[];
+  /** Hozir o'qiyaptimi (bir xil ismli o'quvchilardan birini tanlashda — tugatganlardan ustun) */
+  current?: boolean;
 };
 
 /** Ism kalitlari: asosiy ism va Sheets'dagi boshqa yozilishlari (takrorsiz). */
@@ -360,6 +381,43 @@ export type CompareResult = {
   matchedByCourse: Record<string, number>;
 };
 
+/** Sheets'dagi kurs nomi (qisqartma bo'lsa ham) o'quvchining kursimi: "Kompyuter S" ≈ "Kompyuter savodxonligi". */
+function courseFits(sheetCourse: string, group: string): boolean {
+  return sameCourse(sheetCourse, group) || courseAbbreviates(sheetCourse, group);
+}
+
+/** Bir nechta nomzoddan bittasini tanlash: avval Sheets'dagi kursi bo'yicha, keyin hozir o'qiyotganlari. Bo'lmasa — null. */
+function narrowCandidates(list: SiteStudent[], course: string): SiteStudent | null {
+  if (list.length <= 1) return list[0] ?? null;
+  const byCourse = list.filter((s) => s.group && courseFits(course, s.group));
+  if (byCourse.length === 1) return byCourse[0];
+  const current = (byCourse.length ? byCourse : list).filter((s) => s.current !== false);
+  return current.length === 1 ? current[0] : null;
+}
+
+/** Saytdagi to'lov kech kiritilgan bo'lishi mumkin bo'lgan kunlar (to'langan sana jadvaldagidan shuncha keyin). */
+const ENTRY_LAG_DAYS = 3;
+
+function daysBetween(fromIso: string, toIso: string): number {
+  return Math.round((Date.parse(`${toIso}T00:00:00Z`) - Date.parse(`${fromIso}T00:00:00Z`)) / 86_400_000);
+}
+
+/** Summalarning barcha kichik to'plamlari yig'indilari (to'lovlar soni ko'p bo'lsa — faqat 0 va hammasi). */
+function subsetSums(amounts: number[]): Set<number> {
+  if (amounts.length > 12) return new Set([0, amounts.reduce((a, b) => a + b, 0)]);
+  let sums = new Set([0]);
+  for (const a of amounts) sums = new Set([...sums, ...[...sums].map((x) => x + a)]);
+  return sums;
+}
+
+/**
+ * Saytdagi to'lovlar ikki xil:
+ * - majburiy — jadval davrida to'langan (sana bo'yicha: davrdagi sanada va shu davr oylari uchun): Sheets'da bo'lishi
+ *   kerak, bo'lmasa «Sheets'da yo'q»;
+ * - ixtiyoriy — davrdan tashqarida yoki oldingi oy uchun (masalan, noyabr to'lovi saytga dekabrda kiritilgan; jadvaldagi
+ *   oxirgi sanadan keyin kiritilgan to'lov): Sheets'dagi summani to'ldirsa — mos, bo'lmasa farq deb ko'rsatilmaydi.
+ * Shunday qilib, saytga kechikib kiritilgan to'lov ham, oldingi oy jadvalidagi to'lov ham soxta farq bermaydi.
+ */
 export function compareRecords(
   records: SheetRecord[],
   students: SiteStudent[],
@@ -371,17 +429,49 @@ export function compareRecords(
   const tokens = courseFilterTokens(opts.courseFilter);
 
   // O'quvchini topish indekslari
-  const byPhone = new Map<string, SiteStudent>();
+  const byPhone = new Map<string, SiteStudent[]>();
   const byName = new Map<string, SiteStudent[]>();
+  const byLooseName = new Map<string, SiteStudent[]>();
+  const add = (map: Map<string, SiteStudent[]>, k: string, s: SiteStudent) => {
+    const list = map.get(k) ?? [];
+    if (!list.includes(s)) map.set(k, [...list, s]);
+  };
   for (const s of students) {
     for (const p of [s.phone, s.parentPhone]) {
       const k = phoneKey(p);
-      if (k && !byPhone.has(k)) byPhone.set(k, s);
+      if (k) add(byPhone, k, s);
     }
     // Asosiy ism va Sheets'dagi bog'langan ismlari bo'yicha
-    for (const nk of studentNameKeys(s)) byName.set(nk, [...(byName.get(nk) ?? []), s]);
+    for (const nk of studentNameKeys(s)) add(byName, nk, s);
+    for (const n of [s.fullName, ...(s.aliases ?? [])]) {
+      const lk = looseNameKey(n ?? "");
+      if (lk) add(byLooseName, lk, s);
+    }
   }
   const studentById = new Map(students.map((s) => [s.id, s]));
+
+  /** Sheets qatori qaysi o'quvchi: telefon (aka-uka bir telefonda bo'lsa — ismi bilan), aynan ismi, yozilishi farqli ismi (x/h, qo'sh harf). */
+  const findStudent = (rec: SheetRecord): { student: SiteStudent | null; note: string } => {
+    const k = nameKey(rec.name);
+    const lk = looseNameKey(rec.name);
+    const pk = phoneKey(rec.phone);
+    const byPhoneList = pk ? (byPhone.get(pk) ?? []) : [];
+    if (byPhoneList.length === 1) return { student: byPhoneList[0], note: "" };
+    if (byPhoneList.length > 1) {
+      // Bir telefon bir nechta o'quvchida (aka-uka, ota-ona raqami) — ismi bo'yicha
+      const named = byPhoneList.filter((s) => studentNameKeys(s).includes(k));
+      const pick = named.length ? narrowCandidates(named, rec.course) : null;
+      if (pick) return { student: pick, note: "" };
+    }
+    const exact = byName.get(k) ?? [];
+    if (exact.length) {
+      const pick = narrowCandidates(exact, rec.course);
+      if (pick) return { student: pick, note: "" };
+      return { student: null, note: `Saytda «${rec.name}» ismli ${exact.length} ta o'quvchi bor — ismini farqlang` };
+    }
+    const loose = lk ? (byLooseName.get(lk) ?? []) : [];
+    return { student: narrowCandidates(loose, rec.course), note: "" };
+  };
 
   type SheetAgg = {
     student: SiteStudent | null;
@@ -398,16 +488,7 @@ export function compareRecords(
   const matchedIds = new Set<string>();
 
   for (const rec of records) {
-    let student: SiteStudent | null = null;
-    let note = "";
-    const pk = phoneKey(rec.phone);
-    if (pk && byPhone.has(pk)) {
-      student = byPhone.get(pk)!;
-    } else {
-      const candidates = byName.get(nameKey(rec.name)) ?? [];
-      if (candidates.length === 1) student = candidates[0];
-      else if (candidates.length > 1) note = `Saytda «${rec.name}» ismli ${candidates.length} ta o'quvchi bor — ismini farqlang`;
-    }
+    const { student, note } = findStudent(rec);
     if (student) matchedIds.add(student.id);
 
     const key = `${student ? student.id : `name:${nameKey(rec.name)}`}|${rec.month}`;
@@ -432,29 +513,28 @@ export function compareRecords(
     }
   }
 
-  // Saytdagi to'lovlar: faqat jadval qamragan davr va (filtr bo'lsa) shu kursdagi o'quvchilar
+  // Saytdagi to'lovlar: jadval davri (majburiy) va (filtr bo'lsa) shu kursdagi o'quvchilar
   const inWindow = (p: SitePayment) =>
     window.basis === "month"
       ? compareMonths(p.month, window.monthFrom) >= 0 && compareMonths(p.month, window.monthTo) <= 0
       : p.paidDate >= window.dateFrom && p.paidDate <= window.dateTo;
+  // Sana bo'yicha: davrdan OLDINGI oy uchun to'lov (masalan, noyabr to'lovi dekabrda kiritilgan) odatda o'sha oy jadvalida
+  const isPrior = (p: SitePayment) => window.basis === "date" && compareMonths(p.month, window.monthFrom) < 0;
   const inScope = (studentId: string) => {
     if (!tokens.length || matchedIds.has(studentId)) return true;
     const st = studentById.get(studentId);
     return !st || !st.group || matchesCourse(st.group, tokens);
   };
 
-  // Sana bo'yicha solishtirishda: jadval davridan OLDINGI oy uchun to'lov (masalan, noyabr to'lovi saytga dekabrda
-  // kiritilgan — «To'langan sana» bugun bo'lib qolgan) odatda o'sha oyning jadvalida yozilgan. Shu jadvalda bo'lsa —
-  // solishtiriladi, bo'lmasa «Sheets'da yo'q» deb ko'rsatilmaydi.
-  const isPrior = (p: SitePayment) => window.basis === "date" && compareMonths(p.month, window.monthFrom) < 0;
-  const siteAgg = new Map<string, { total: number; current: number }>();
+  type SiteAgg = { required: number; optional: SitePayment[] };
+  const siteAgg = new Map<string, SiteAgg>();
   for (const p of sitePayments) {
-    if (!inWindow(p) || !inScope(p.studentId)) continue;
+    if (!inScope(p.studentId)) continue;
     const month = window.basis === "month" ? p.month : p.paidDate.slice(0, 7);
     const key = `${p.studentId}|${month}`;
-    const agg = siteAgg.get(key) ?? { total: 0, current: 0 };
-    agg.total += p.amount;
-    if (!isPrior(p)) agg.current += p.amount;
+    const agg = siteAgg.get(key) ?? { required: 0, optional: [] };
+    if (inWindow(p) && !isPrior(p)) agg.required += p.amount;
+    else agg.optional.push(p);
     siteAgg.set(key, agg);
   }
 
@@ -482,19 +562,34 @@ export function compareRecords(
       mismatches.push(fromSheet("unknown_student", s, 0, s.note));
       continue;
     }
-    const site = siteAgg.get(key);
-    if (site === undefined) mismatches.push(fromSheet("missing_on_site", s, 0));
-    // Oldingi oy to'lovi jadvalda bo'lsa ham (total), bo'lmasa ham (current) — mos
-    else if (site.total !== s.amount && site.current !== s.amount) mismatches.push(fromSheet("amount_diff", s, site.total));
-    else {
+    const site = siteAgg.get(key) ?? { required: 0, optional: [] };
+    siteAgg.delete(key);
+    // Oldingi oy uchun davrdagi to'lov shu jadval qatori bo'lishi uchun sanasi qatornikiga yaqin bo'lishi kerak
+    // (o'sha kuni yoki biroz keyin kiritilgan) — aks holda u o'tgan oy jadvalidagi to'lov.
+    const usable = site.optional.filter(
+      (p) => !(inWindow(p) && isPrior(p)) || s.parts.some((q) => q.date && daysBetween(q.date, p.paidDate) >= 0 && daysBetween(q.date, p.paidDate) <= ENTRY_LAG_DAYS),
+    );
+    if (subsetSums(usable.map((p) => p.amount)).has(s.amount - site.required)) {
       matchedCount++;
       bump(matchedByCourse, courseLabel(s.group));
+    } else if (site.required > 0) {
+      mismatches.push(fromSheet("amount_diff", s, site.required));
+    } else {
+      const other = site.optional.reduce((a, p) => a + p.amount, 0);
+      mismatches.push(
+        fromSheet(
+          "missing_on_site",
+          s,
+          0,
+          other ? `Saytda shu o‘quvchining jadval davridan tashqari yoki boshqa oy uchun ${formatMoney(other)} to‘lovi bor — tekshirib ko‘ring` : "",
+        ),
+      );
     }
-    siteAgg.delete(key);
   }
 
-  for (const [key, { current: amount }] of siteAgg) {
-    if (amount === 0) continue; // faqat oldingi oylar uchun to'lovlar — o'sha oylarning jadvalida
+  // Sheets'da yo'q: faqat majburiy to'lovlar (ixtiyoriylari — boshqa oy jadvalida yoki jadvalga hali yozilmagan)
+  for (const [key, { required: amount }] of siteAgg) {
+    if (amount === 0) continue;
     const [studentId, month] = key.split("|");
     const st = studentById.get(studentId);
     mismatches.push({
@@ -518,6 +613,28 @@ export function compareRecords(
     (a, b) => compareMonths(b.month, a.month) || a.studentName.localeCompare(b.studentName),
   );
   return { mismatches, matchedCount, matchedByCourse };
+}
+
+/**
+ * Saytdan qaysi to'lovlar o'qiladi: jadval davri, jadvaldagi barcha qatorlar (davrdan tashqaridagi «begona» sanalar
+ * ham) va — sana bo'yicha — bugungacha (jadvalga hali yozilmagan, saytga kiritilgan to'lovlar). Davrdan tashqaridagilari
+ * faqat mos keltirish uchun (compareRecords → ixtiyoriy).
+ */
+export function siteLoadRange(
+  records: SheetRecord[],
+  window: SheetWindow | null,
+  today: string,
+): { basis: "month"; monthFrom: string; monthTo: string } | { basis: "date"; dateFrom: string; dateTo: string } | null {
+  if (!window) return null;
+  const months = records.map((r) => r.month).filter(Boolean).sort();
+  if (window.basis === "month") {
+    const from = months[0] && months[0] < window.monthFrom ? months[0] : window.monthFrom;
+    const last = months[months.length - 1];
+    const to = last && last > window.monthTo ? last : window.monthTo;
+    return { basis: "month", monthFrom: from, monthTo: to };
+  }
+  const first = months[0] ? `${months[0]}-01` : window.dateFrom;
+  return { basis: "date", dateFrom: first < window.dateFrom ? first : window.dateFrom, dateTo: today > window.dateTo ? today : window.dateTo };
 }
 
 /** Farq kaliti uchun kerakli maydonlar: tekshiruv natijasi ham, bazadagi yozuv ham (ObjectId — `String()` bilan). */
