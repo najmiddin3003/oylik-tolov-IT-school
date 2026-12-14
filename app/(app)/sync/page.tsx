@@ -368,7 +368,7 @@ function LastRun({
           {run.basis === "date" ? "To‘lov sanasi bo‘yicha" : "To‘lov oyi bo‘yicha"} solishtirildi:{" "}
           <span className="num font-medium text-ink-600">{periodLabel(run)}</span>
           {run.courseFilter ? ` · faqat «${run.courseFilter}»${run.filteredOut ? `, boshqa kurslarning ${run.filteredOut} ta qatori e’tiborsiz` : ""}` : ""}
-          {run.basis === "date" ? ". Saytdagi to‘lovlar «To‘langan sana» bo‘yicha olinadi; jadvaldagi oxirgi sanadan keyingilari hali solishtirilmaydi; oldingi oylar uchun to‘lovlar (masalan, noyabr to‘lovi dekabrda kiritilgan) jadvalda bo‘lmasa farq deb ko‘rsatilmaydi." : "."}
+          {run.basis === "date" ? ". Saytdagi to‘lovlar «To‘langan sana» bo‘yicha olinadi. Jadvaldagi oxirgi sanadan keyin kiritilganlari va oldingi oylar uchun to‘lovlar (masalan, noyabr to‘lovi dekabrda kiritilgan) jadvaldagi qatorga mos kelsa — hisoblanadi, mos kelmasa farq deb ko‘rsatilmaydi." : "."}
         </span>
       </p>
 

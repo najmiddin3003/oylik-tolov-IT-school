@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyDiscount, discountAt, discountLabel, discountValueError, netFee, setDiscountFrom, type DiscountChange } from "../lib/discounts";
+import { applyDiscount, discountAt, discountEdit, discountLabel, discountValueError, KEEP_DISCOUNT, netFee, setDiscountFrom, type DiscountChange, type DiscountType } from "../lib/discounts";
 
 const aka = { typeId: "t1", name: "Aka-uka", kind: "percent" as const, value: 10 };
 const aksiya = { typeId: "t2", name: "Aksiya", kind: "amount" as const, value: 50000 };
@@ -40,4 +40,31 @@ test("chegirma: tanlangan oydan, o'tgan oylar o'zgarmaydi", () => {
   assert.deepEqual(setDiscountFrom([], "2026-11", null), []);
   // Narx tarixi bilan birga: dekabrdan narx 350 000
   assert.equal(netFee({ monthlyFee: 300000, feeHistory: [{ from: "2026-12", fee: 350000 }], discountHistory: setDiscountFrom([], "2026-11", aka) }, "2026-12"), 315000);
+});
+
+test("tahrirlash formasi: chegirmani tanlangan oydan o'zgartirish", () => {
+  const types: DiscountType[] = [
+    { id: "aka", name: "Aka-uka", kind: "percent", value: 10 },
+    { id: "aks", name: "Aksiya", kind: "amount", value: 50000 },
+  ];
+  const history: DiscountChange[] = [{ from: "2026-10", typeId: "aka", name: "Aka-uka", kind: "percent", value: 10 }];
+  // O'sha oydagi bilan bir xil yoki «o'zgarmasin» — yozilmaydi
+  assert.equal(discountEdit(history, "2026-12", "aka", types), null);
+  assert.equal(discountEdit(history, "2026-12", KEEP_DISCOUNT, types), null);
+  assert.equal(discountEdit([], "2026-12", "", types), null);
+  // Boshqa tur — dekabrdan; oktabr-noyabr hisobi o'zgarmaydi
+  const r = discountEdit(history, "2026-12", "aks", types);
+  assert.ok(r && !("error" in r));
+  assert.equal(r.text, "Aksiya (50 000 so‘m)");
+  assert.equal(discountAt(r.history, "2026-11")?.typeId, "aka");
+  assert.equal(discountAt(r.history, "2026-12")?.typeId, "aks");
+  // Chegirmasiz — dekabrdan
+  const off = discountEdit(history, "2026-12", "", types);
+  assert.ok(off && !("error" in off));
+  assert.equal(discountAt(off.history, "2026-11")?.typeId, "aka");
+  assert.equal(discountAt(off.history, "2026-12"), null);
+  // Turi o'chirilgan chegirma: shu tur qayta tanlansa ham, noma'lum tur — xato
+  const gone: DiscountChange[] = [{ from: "2026-10", typeId: "old", name: "Eski", kind: "percent", value: 20 }];
+  assert.equal(discountEdit(gone, "2026-12", "old", types), null);
+  assert.deepEqual(discountEdit([], "2026-12", "yoq", types), { error: "Chegirma turi topilmadi" });
 });

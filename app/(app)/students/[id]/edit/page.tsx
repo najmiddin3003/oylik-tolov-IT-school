@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { StudentForm, TeacherStudentForm } from "@/components/StudentForm";
 import { Card, PageHeader, PageSkeleton } from "@/components/ui";
 import { roleGuard } from "@/lib/auth";
-import { getStudent, listCourses, listScheduleTemplates, listTeacherOptions } from "@/lib/data";
+import { getDiscountOptions, getStudent, listCourses, listScheduleTemplates, listTeacherOptions } from "@/lib/data";
 import { currentMonth, todayISO } from "@/lib/time";
 
 export const metadata: Metadata = { title: "Tahrirlash" };
@@ -35,13 +35,27 @@ async function EditStudent({ params }: { params: PageProps<"/students/[id]/edit"
     );
   }
 
-  const [student, courses, templates, teachers] = await Promise.all([getStudent(id), listCourses(), listScheduleTemplates(), listTeacherOptions()]);
+  const [student, courses, templates, teachers, discounts] = await Promise.all([
+    getStudent(id),
+    listCourses(),
+    listScheduleTemplates(),
+    listTeacherOptions(),
+    getDiscountOptions(),
+  ]);
   if (!student) notFound();
   return (
     <div className="max-w-5xl">
       <PageHeader eyebrow="O‘quvchi profili" title="Tahrirlash" subtitle={student.fullName} />
       <Card>
-        <StudentForm student={student} courses={courses} today={todayISO()} month={currentMonth()} templates={templates} teachers={teachers} />
+        <StudentForm
+          student={student}
+          courses={courses}
+          today={todayISO()}
+          month={currentMonth()}
+          templates={templates}
+          teachers={teachers}
+          discountTypes={discounts.types}
+        />
       </Card>
     </div>
   );

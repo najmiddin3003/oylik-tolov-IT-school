@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { allocateAmount, importFromMonth } from "../lib/allocate";
 import { parseCSV } from "../lib/csv";
-import { compareRecords, courseFilterTokens, DEFAULT_COLUMNS, matchesCourse, mismatchKey, parseSheet } from "../lib/compare";
-import { nameKey, parseAmount, parseDateCell, parseMonthCell, phoneKey } from "../lib/normalize";
+import { compareRecords, courseFilterTokens, DEFAULT_COLUMNS, mainPeriodKeys, matchesCourse, mismatchKey, parseSheet, siteLoadRange } from "../lib/compare";
+import { detectSlashOrder, nameKey, parseAmount, parseDateCell, parseMonthCell, phoneKey } from "../lib/normalize";
 import { parseSheetUrl } from "../lib/sheets";
 import { lastScheduledTime, shiftMonth } from "../lib/time";
 
@@ -380,4 +380,156 @@ test("e'tiborsiz qoldirish: Sheets tomoni — ism, sana, summa va qatorlar", () 
   assert.notEqual(mismatchKey({ ...base, month: "2026-10" }, "date"), key);
   // Saytdagi o'quvchiga bog'langan bo'lsa — ism emas, o'quvchi bo'yicha
   assert.notEqual(mismatchKey({ ...base, kind: "missing_on_site", studentId: "az" }, "date"), mismatchKey({ ...base, kind: "missing_on_site" }, "date"));
+});
+
+// ---------- Audit: soxta farqlar ----------
+
+const DEC_WINDOW = { basis: "date" as const, dateFrom: "2026-12-01", dateTo: "2026-12-12", monthFrom: "2026-12", monthTo: "2026-12" };
+const decRec = (row: number, name: string, date: string, amount: number, course = "Web dasturlash", phone = "") => ({
+  row, name, phone, course, month: date.slice(0, 7), date, amount, cash: amount, card: 0, fee: 300000,
+});
+const st = (id: string, fullName: string, group = "Web dasturlash", extra: { phone?: string; parentPhone?: string; current?: boolean } = {}) => ({
+  id, fullName, phone: extra.phone ?? "", parentPhone: extra.parentPhone ?? "", group, current: extra.current,
+});
+
+test("sana: «/» tartibi ustun bo'yicha, mavjud bo'lmagan kun, chiziqcha", () => {
+  assert.equal(detectSlashOrder(["07/12/2026", "25/12/2026", ""]), "dmy");
+  assert.equal(detectSlashOrder(["12/7/2026", "12/25/2026"]), "mdy");
+  assert.equal(detectSlashOrder(["07/12/2026", "05.12.2026"]), null);
+  assert.equal(parseDateCell("07/12/2026", "dmy"), "2026-12-07");
+  assert.equal(parseDateCell("07/12/2026", "mdy"), "2026-07-12");
+  assert.equal(parseDateCell("07/12/2026"), "2026-07-12"); // tartib bilinmasa — Sheets standarti (oy/kun)
+  assert.equal(parseDateCell("31.11.2026"), null);
+  assert.equal(parseDateCell("29.02.2028"), "2028-02-29");
+  assert.equal(parseDateCell("07-12-2026"), "2026-12-07");
+});
+
+test("jadval: «/» li sanalar kun/oy bo'lsa — 07/12 dekabr deb o'qiladi", () => {
+  const csv = `Ism Familiya,Jami,To'lov olingan sana
+Aliyev Vali,300000,07/12/2026
+Karimov Bobur,300000,25/12/2026
+`;
+  const parsed = parseSheet(parseCSV(csv), DEFAULT_COLUMNS, { fallbackYear: 2026, today: "2026-12-31" });
+  assert.deepEqual(parsed.records.map((r) => r.date), ["2026-12-07", "2026-12-25"]);
+  assert.equal(parsed.window?.dateFrom, "2026-12-01");
+});
+
+test("davr: xato yozilgan bitta sana (boshqa oy/yil) davrni cho'zmaydi", () => {
+  assert.deepEqual(mainPeriodKeys(["2026-12-01", "2026-12-03", "2025-12-05", "2026-12-07", "2026-12-09"]), [
+    "2026-12-01", "2026-12-03", "2026-12-07", "2026-12-09",
+  ]);
+  // Ikki oy teng yuritilgan — ikkalasi ham davrda
+  assert.deepEqual(mainPeriodKeys(["2026-09-07", "2026-09-11", "2026-10-03", "2026-10-05"]), ["2026-09-07", "2026-09-11", "2026-10-03", "2026-10-05"]);
+  const csv = `Ism Familiya,Jami,To'lov olingan sana
+A A,300000,01.12.2026
+B B,300000,03.12.2026
+C C,300000,05.12.2025
+D D,300000,07.12.2026
+E E,300000,09.12.2026
+`;
+  const parsed = parseSheet(parseCSV(csv), DEFAULT_COLUMNS, { fallbackYear: 2026, today: "2026-12-14" });
+  assert.deepEqual(parsed.window, { basis: "date", dateFrom: "2026-12-01", dateTo: "2026-12-09", monthFrom: "2026-12", monthTo: "2026-12" });
+  assert.equal(parsed.records.length, 5); // xato sanali qator ham solishtiriladi
+  // Saytdan o'qish oralig'i xato sanali qatorni ham qamraydi (mos keltirish uchun) va bugungacha
+  assert.deepEqual(siteLoadRange(parsed.records, parsed.window, "2026-12-14"), { basis: "date", dateFrom: "2025-12-01", dateTo: "2026-12-14" });
+  // O'tgan yilgi saytdagi to'lovlar «Sheets'da yo'q» bo'lib chiqmaydi
+  const students = ["A A", "B B", "C C", "D D", "E E", "F F"].map((n, i) => st(`s${i}`, n));
+  const site = [
+    { studentId: "s0", month: "2026-12", paidDate: "2026-12-01", amount: 300000 },
+    { studentId: "s1", month: "2026-12", paidDate: "2026-12-03", amount: 300000 },
+    { studentId: "s2", month: "2026-12", paidDate: "2026-12-05", amount: 300000 }, // jadvalda yil xato: 2025
+    { studentId: "s3", month: "2026-12", paidDate: "2026-12-07", amount: 300000 },
+    { studentId: "s4", month: "2026-12", paidDate: "2026-12-09", amount: 300000 },
+    { studentId: "s5", month: "2026-01", paidDate: "2026-01-10", amount: 300000 },
+  ];
+  const res = compareRecords(parsed.records, students, site, { window: parsed.window });
+  assert.equal(res.matchedCount, 4);
+  // Faqat xato sanali qator va uning saytdagi to'lovi: ikkalasi ko'rinadi (sana xatosini topish uchun)
+  assert.deepEqual(res.mismatches.map((m) => [m.kind, m.studentId, m.month]).sort(), [
+    ["missing_in_sheet", "s2", "2026-12"],
+    ["missing_on_site", "s2", "2025-12"],
+  ]);
+});
+
+test("kech kiritilgan to'lov: jadvaldagi oxirgi sanadan keyin saytga yozilgan — mos", () => {
+  const records = [decRec(3, "Aliyev Vali", "2026-12-12", 300000), decRec(4, "Karimov Bobur", "2026-12-12", 250000)];
+  const students = [st("av", "Aliyev Vali"), st("kb", "Karimov Bobur"), st("sj", "Sobirov Jasur")];
+  const site = [
+    { studentId: "av", month: "2026-12", paidDate: "2026-12-14", amount: 300000 }, // 12.12 da to'lagan, 14.12 da kiritilgan
+    { studentId: "kb", month: "2026-12", paidDate: "2026-12-13", amount: 300000 }, // summa boshqa — farq
+    { studentId: "sj", month: "2026-12", paidDate: "2026-12-13", amount: 300000 }, // jadvalga hali yozilmagan — farq emas
+  ];
+  const res = compareRecords(records, students, site, { window: DEC_WINDOW });
+  assert.equal(res.matchedCount, 1);
+  assert.equal(res.mismatches.length, 1);
+  assert.equal(res.mismatches[0].kind, "missing_on_site");
+  assert.equal(res.mismatches[0].studentId, "kb");
+  assert.match(res.mismatches[0].note, /300 000/);
+});
+
+test("oldingi oy to'lovi jadvaldagi boshqa kungi qatorni «yopmaydi»", () => {
+  // Noyabr to'lovi saytga 02.12 da kiritilgan (noyabr jadvalida), dekabr jadvalidagi 10.12 qatori — dekabr to'lovi
+  const records = [decRec(5, "Bekmirzayev Sarvarbek", "2026-12-10", 300000)];
+  const students = [st("bs", "Bekmirzayev Sarvarbek")];
+  const site = [{ studentId: "bs", month: "2026-11", paidDate: "2026-12-02", amount: 300000 }];
+  const res = compareRecords(records, students, site, { window: DEC_WINDOW });
+  assert.equal(res.matchedCount, 0);
+  assert.deepEqual(res.mismatches.map((m) => m.kind), ["missing_on_site"]);
+});
+
+test("ism: x/h va qo'sh harf farqi — o'sha o'quvchi (bitta bo'lsa)", () => {
+  const records = [decRec(7, "Ahmadaliyev Humoyin", "2026-12-12", 250000, "Kompyuter S")];
+  const site = [{ studentId: "ah", month: "2026-12", paidDate: "2026-12-12", amount: 250000 }];
+  const one = compareRecords(records, [st("ah", "Axmadaliyev Humoyin", "Kompyuter savodxonligi")], site, { window: DEC_WINDOW });
+  assert.equal(one.matchedCount, 1);
+  assert.equal(one.mismatches.length, 0);
+  // Ikki o'xshash o'quvchi, kursi ham bir xil — taxmin qilinmaydi
+  const two = compareRecords(
+    records,
+    [st("ah", "Axmadaliyev Humoyin", "Kompyuter savodxonligi"), st("ah2", "Ahmadaliyev Xumoyin", "Kompyuter savodxonligi")],
+    site,
+    { window: DEC_WINDOW },
+  );
+  assert.equal(two.mismatches.find((m) => m.kind === "unknown_student")?.studentName, "Ahmadaliyev Humoyin");
+});
+
+test("bir xil ismli o'quvchilar: kursi, keyin hozir o'qiyotgani bo'yicha tanlanadi", () => {
+  const records = [decRec(6, "Abduvaliyev Hudoyorxon", "2026-12-12", 250000, "Kompyuter S")];
+  const site = [{ studentId: "ks", month: "2026-12", paidDate: "2026-12-12", amount: 250000 }];
+  const byCourse = compareRecords(
+    records,
+    [st("gd", "Abduvaliyev Hudoyorxon", "Grafik dizayn"), st("ks", "Abduvaliyev Hudoyorxon", "Kompyuter savodxonligi")],
+    site,
+    { window: DEC_WINDOW },
+  );
+  assert.equal(byCourse.matchedCount, 1);
+  const byCurrent = compareRecords(
+    records,
+    [st("old", "Abduvaliyev Hudoyorxon", "Kompyuter savodxonligi", { current: false }), st("ks", "Abduvaliyev Hudoyorxon", "Kompyuter savodxonligi")],
+    site,
+    { window: DEC_WINDOW },
+  );
+  assert.equal(byCurrent.matchedCount, 1);
+  const ambiguous = compareRecords(
+    records,
+    [st("a", "Abduvaliyev Hudoyorxon", "Kompyuter savodxonligi"), st("ks", "Abduvaliyev Hudoyorxon", "Kompyuter savodxonligi")],
+    site,
+    { window: DEC_WINDOW },
+  );
+  assert.match(ambiguous.mismatches.find((m) => m.kind === "unknown_student")!.note, /2 ta o'quvchi/);
+});
+
+test("aka-uka bir telefonda (ota-ona raqami) — to'lov ismi bo'yicha to'g'ri o'quvchiga", () => {
+  const records = [
+    decRec(3, "Karimov Ali", "2026-12-05", 300000, "Web dasturlash", "+998 90 123 45 67"),
+    decRec(4, "Karimov Vali", "2026-12-05", 300000, "Web dasturlash", "90 123 45 67"),
+  ];
+  const students = [st("ka", "Karimov Ali", "Web dasturlash", { parentPhone: "901234567" }), st("kv", "Karimov Vali", "Web dasturlash", { parentPhone: "901234567" })];
+  const site = [
+    { studentId: "ka", month: "2026-12", paidDate: "2026-12-05", amount: 300000 },
+    { studentId: "kv", month: "2026-12", paidDate: "2026-12-05", amount: 300000 },
+  ];
+  const res = compareRecords(records, students, site, { window: DEC_WINDOW });
+  assert.equal(res.matchedCount, 2);
+  assert.equal(res.mismatches.length, 0);
 });
