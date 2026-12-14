@@ -443,12 +443,19 @@ export function compareRecords(
     return !st || !st.group || matchesCourse(st.group, tokens);
   };
 
-  const siteAgg = new Map<string, number>();
+  // Sana bo'yicha solishtirishda: jadval davridan OLDINGI oy uchun to'lov (masalan, noyabr to'lovi saytga dekabrda
+  // kiritilgan — «To'langan sana» bugun bo'lib qolgan) odatda o'sha oyning jadvalida yozilgan. Shu jadvalda bo'lsa —
+  // solishtiriladi, bo'lmasa «Sheets'da yo'q» deb ko'rsatilmaydi.
+  const isPrior = (p: SitePayment) => window.basis === "date" && compareMonths(p.month, window.monthFrom) < 0;
+  const siteAgg = new Map<string, { total: number; current: number }>();
   for (const p of sitePayments) {
     if (!inWindow(p) || !inScope(p.studentId)) continue;
     const month = window.basis === "month" ? p.month : p.paidDate.slice(0, 7);
     const key = `${p.studentId}|${month}`;
-    siteAgg.set(key, (siteAgg.get(key) ?? 0) + p.amount);
+    const agg = siteAgg.get(key) ?? { total: 0, current: 0 };
+    agg.total += p.amount;
+    if (!isPrior(p)) agg.current += p.amount;
+    siteAgg.set(key, agg);
   }
 
   const mismatches: MismatchResult[] = [];
@@ -475,9 +482,10 @@ export function compareRecords(
       mismatches.push(fromSheet("unknown_student", s, 0, s.note));
       continue;
     }
-    const siteAmount = siteAgg.get(key);
-    if (siteAmount === undefined) mismatches.push(fromSheet("missing_on_site", s, 0));
-    else if (siteAmount !== s.amount) mismatches.push(fromSheet("amount_diff", s, siteAmount));
+    const site = siteAgg.get(key);
+    if (site === undefined) mismatches.push(fromSheet("missing_on_site", s, 0));
+    // Oldingi oy to'lovi jadvalda bo'lsa ham (total), bo'lmasa ham (current) — mos
+    else if (site.total !== s.amount && site.current !== s.amount) mismatches.push(fromSheet("amount_diff", s, site.total));
     else {
       matchedCount++;
       bump(matchedByCourse, courseLabel(s.group));
@@ -485,7 +493,8 @@ export function compareRecords(
     siteAgg.delete(key);
   }
 
-  for (const [key, amount] of siteAgg) {
+  for (const [key, { current: amount }] of siteAgg) {
+    if (amount === 0) continue; // faqat oldingi oylar uchun to'lovlar — o'sha oylarning jadvalida
     const [studentId, month] = key.split("|");
     const st = studentById.get(studentId);
     mismatches.push({

@@ -272,6 +272,39 @@ test("markaz jadvali: to'lov sanasi bo'yicha solishtirish", () => {
   assert.deepEqual([missing.studentId, missing.month, missing.siteAmount], ["rh", "2026-10", 300000]);
 });
 
+test("sana bo'yicha: oldingi oy to'lovi saytga keyin kiritilgan bo'lsa — «Sheets'da yo'q» chiqmaydi", () => {
+  const window = { basis: "date" as const, dateFrom: "2026-12-01", dateTo: "2026-12-12", monthFrom: "2026-12", monthTo: "2026-12" };
+  const students = [
+    { id: "as", fullName: "Abdulboqiyev Sodiqjon", phone: "", parentPhone: "", group: "Web dasturlash" },
+    { id: "bs", fullName: "Bekmirzayev Sarvarbek", phone: "", parentPhone: "", group: "Web dasturlash" },
+    { id: "ei", fullName: "Eshonov Inomjon", phone: "", parentPhone: "", group: "Web dasturlash" },
+    { id: "ii", fullName: "Isroilov Ibrohim", phone: "", parentPhone: "", group: "Web dasturlash" },
+  ];
+  const rec = (row: number, name: string, date: string, amount: number) => ({
+    row, name, phone: "", course: "Web dasturlash", month: date.slice(0, 7), date, amount, cash: amount, card: 0, fee: 300000,
+  });
+  const records = [rec(3, "Eshonov Inomjon", "2026-12-05", 300000), rec(4, "Isroilov Ibrohim", "2026-12-06", 300000)];
+  const site = [
+    // Abdulboqiyev: noyabr uchun, saytga 10.12 da kiritilgan — dekabr jadvalida yo'q, farq emas
+    { studentId: "as", month: "2026-11", paidDate: "2026-12-10", amount: 300000 },
+    // Bekmirzayev: noyabr uchun (eski) + dekabr uchun — dekabr to'lovi jadvalda yo'q: faqat 300 ming farq
+    { studentId: "bs", month: "2026-11", paidDate: "2026-12-02", amount: 300000 },
+    { studentId: "bs", month: "2026-12", paidDate: "2026-12-04", amount: 300000 },
+    // Eshonov: noyabr qarzini dekabrda to'lagan, dekabr jadvalida yozilgan — mos
+    { studentId: "ei", month: "2026-11", paidDate: "2026-12-05", amount: 300000 },
+    // Isroilov: noyabr (eski jadvalda) + dekabr (shu jadvalda) — mos
+    { studentId: "ii", month: "2026-11", paidDate: "2026-12-01", amount: 300000 },
+    { studentId: "ii", month: "2026-12", paidDate: "2026-12-06", amount: 300000 },
+  ];
+  const res = compareRecords(records, students, site, { window, courseFilter: "Web dasturlash" });
+  assert.equal(res.matchedCount, 2);
+  assert.equal(res.mismatches.length, 1);
+  assert.deepEqual(
+    [res.mismatches[0].kind, res.mismatches[0].studentId, res.mismatches[0].siteAmount],
+    ["missing_in_sheet", "bs", 300000],
+  );
+});
+
 test("markaz jadvali: bir o'quvchining bir oydagi ikki qatori bitta farq bo'lib qo'shiladi", () => {
   const parsed = parseSheet(parseCSV(CENTER_CSV), DEFAULT_COLUMNS, CENTER_OPTS);
   const res = compareRecords(parsed.records, [], [], { window: parsed.window, courseFilter: "Web dasturlash" });
