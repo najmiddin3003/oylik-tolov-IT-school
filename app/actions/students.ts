@@ -10,10 +10,10 @@ import { courseTeacherResolver } from "@/lib/course-teacher";
 import { cleanCourseName, courseTeacher, courseTeachers, sameCourse, teacherCourses, teacherOnCourseChange } from "@/lib/courses";
 import { isId } from "@/lib/ids";
 import { connectDB } from "@/lib/db";
-import { discountLabel, type DiscountChange } from "@/lib/discounts";
+import { discountEdit, discountLabel, type DiscountChange } from "@/lib/discounts";
 import { endDateError, lastBilledMonth } from "@/lib/enrollment";
 import { applyFeeFrom, changesAfter } from "@/lib/fees";
-import { currentStudentQuery, feeHistoryOf, listFee, type StudentLean } from "@/lib/ledger";
+import { currentStudentQuery, discountHistoryOf, feeHistoryOf, listFee, type StudentLean } from "@/lib/ledger";
 import { Payment, Photo, Staff, Student } from "@/lib/models";
 import { parseAmount } from "@/lib/normalize";
 import { formatUzPhone, normalizeUzPhone } from "@/lib/phone";
@@ -76,6 +76,8 @@ export async function saveStudent(
   const hasTeacher = formData.has("teacher");
   const teacherRaw = str(formData, "teacher");
   const schedule = parseLessons(str(formData, "schedule"));
+  // Tahrirlashda chegirma faqat formada o'zgartirilgan bo'lsa yoziladi (narx bilan bir xil oydan)
+  const discountTouched = id !== null && formData.get("discountTouched") === "1";
 
   const fieldErrors: Record<string, string> = {};
   if (fullName.length < 3) fieldErrors.fullName = "Ism-familiyani to‘liq kiriting";
@@ -122,17 +124,31 @@ export async function saveStudent(
 
   let savedId: string;
   if (id) {
-    const existing = await Student.findById(id, { monthlyFee: 1, feeHistory: 1, endDate: 1 }).lean<StudentLean>();
+    const existing = await Student.findById(id, { monthlyFee: 1, feeHistory: 1, endDate: 1, discountHistory: 1 }).lean<StudentLean>();
     if (!existing) return { error: "O‘quvchi topilmadi" };
-    // Narx o'zgargan bo'lsa — tanlangan oydan boshlab (o'tgan oylar hisobi o'zgarmaydi)
+    // Chegirma (tanlangan oydan; o'tgan oylar hisobi o'zgarmaydi)
+    let discount: { history: DiscountChange[]; text: string } | null = null;
+    if (discountTouched) {
+      const { discounts } = await getSettings({ fresh: true });
+      if (!discounts.enabled) return { fieldErrors: { discountType: "Chegirmalar o‘chirilgan (Sozlamalar → Chegirmalar)" } };
+      const r = discountEdit(discountHistoryOf(existing), feeFrom, str(formData, "discountType"), discounts.types);
+      if (r && "error" in r) return { fieldErrors: { discountType: r.error } };
+      discount = r;
+    }
+    // Narx o'zgargan bo'lsa — tanlangan oydan boshlab (o'tgan oylar hisobi o'zgarmaydi). Narx — chegirmasiz (ro'yxat) narxi.
     let fees = { monthlyFee: existing.monthlyFee, feeHistory: feeHistoryOf(existing) };
     if (monthlyFee !== listFee(existing, feeFrom)) {
       fees = applyFeeFrom({ ...fees, startMonth: monthOfDate(startDate!) }, feeFrom, monthlyFee!);
     }
-    await Student.updateOne({ _id: id }, { $set: { ...base, ...fees } }, { runValidators: true });
+    await Student.updateOne(
+      { _id: id },
+      { $set: { ...base, ...fees, ...(discount ? { discountHistory: discount.history } : {}) } },
+      { runValidators: true },
+    );
     savedId = id;
     await storePhoto("student", id, photo);
     await logActivity(session, "student.edit", `O‘quvchi ma’lumotlari o‘zgartirildi: ${fullName}`);
+    if (discount) await logActivity(session, "student.discount", `${fullName}: ${discount.text} — ${monthLabel(feeFrom)} dan`);
     const before = existing.endDate ? dateToISO(existing.endDate) : "";
     if (hasEnd && before !== endRaw) {
       await logActivity(session, endRaw ? "student.finish" : "student.restore", `${fullName}: ${endRaw ? finishText(endRaw) : "tugatish sanasi o‘chirildi (arxivdan qaytarildi)"}`);

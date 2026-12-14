@@ -13,7 +13,7 @@ import type { StudentDetail } from "@/lib/data";
 import { feeFor, type FeeChange } from "@/lib/fees";
 import type { Lesson } from "@/lib/schedule";
 import { dateToISO, formatDate, formatMoney, formatNumber } from "@/lib/time";
-import { NewStudentDiscountField } from "./Discounts";
+import { EditStudentDiscountField, NewStudentDiscountField } from "./Discounts";
 import { MoneyInput, PhoneInput } from "./inputs";
 import { DatePicker, MonthPicker, Select } from "./pickers";
 import { ScheduleField } from "./ScheduleField";
@@ -47,7 +47,7 @@ export function StudentForm({
   discountTypes = [],
 }: {
   student?: StudentDetail;
-  /** Chegirma turlari (yangi o'quvchi; chegirmalar yoqilgan bo'lsa) */
+  /** Chegirma turlari (chegirmalar yoqilgan bo'lsa): yangi o'quvchi va tahrirlash */
   discountTypes?: DiscountType[];
   /** Kurslar (Sozlamalar → Kurslar): standart oylik narxi va o'qituvchisi */
   courses: { name: string; fee: number | null; teacher?: string | null; teachers?: string[] }[];
@@ -67,7 +67,9 @@ export function StudentForm({
   const [feeFrom, setFeeFrom] = useState(month);
   const feeAtFrom = student ? feeFor(student, feeFrom) : null;
   const standardAt = (iso: string) => (standard ? feeFor({ monthlyFee: standard.base, feeHistory: standard.schedule }, iso.slice(0, 7)) : null);
-  const initialFee = student ? student.currentFee : standardAt(today);
+  // Tahrirlashda — chegirmasiz (ro'yxat) narx: chegirma alohida maydonda (chegirmali narx bu yerga tushsa, saqlanganda
+  // yangi narx bo'lib yozilib, chegirma ikki marta qo'llanardi)
+  const initialFee = student ? feeFor(student, month) : standardAt(today);
   const [fee, setFee] = useState(initialFee !== null ? formatNumber(initialFee) : "");
   const [feeTouched, setFeeTouched] = useState(false);
   const [group, setGroup] = useState(student?.group ?? "");
@@ -81,6 +83,12 @@ export function StudentForm({
   );
   const anyCourseTeacher = courses.some((c) => c.teacher || c.teachers?.length);
   const feeChanged = student !== undefined && feeAtFrom !== null && Number(fee.replace(/\D/g, "")) !== feeAtFrom;
+  const changeFrom = (m: string) => {
+    setFeeFrom(m);
+    // Narx qo'lda o'zgartirilmagan bo'lsa — tanlangan oydagi narx ko'rinadi
+    if (student && !feeTouched && m) setFee(formatNumber(feeFor(student, m)));
+  };
+  const editDiscount = student !== undefined && student.discounts && (discountTypes.length > 0 || student.discountHistory.length > 0);
 
   return (
     <form onSubmit={onSubmit} noValidate>
@@ -161,18 +169,30 @@ export function StudentForm({
             invalid={!!fe.monthlyFee}
           />
           <FieldError msg={fe.monthlyFee} />
+          {editDiscount ? <p className="mt-1.5 text-xs text-ink-400">Chegirmasiz narx — chegirma alohida tanlanadi.</p> : null}
         </div>
         {!student && discountTypes.length ? <NewStudentDiscountField types={discountTypes} fee={Number(fee.replace(/\D/g, "")) || 0} error={fe.discountType} /> : null}
+        {editDiscount ? (
+          <EditStudentDiscountField
+            types={discountTypes}
+            history={student.discountHistory}
+            month={feeFrom}
+            fee={Number(fee.replace(/\D/g, "")) || 0}
+            error={fe.discountType}
+          />
+        ) : null}
         {student ? (
           <div className="sm:col-span-2">
-            <span className={labelCls}>Yangi narx qaysi oydan boshlab</span>
+            <span className={labelCls}>{editDiscount ? "Yangi narx va chegirma qaysi oydan boshlab" : "Yangi narx qaysi oydan boshlab"}</span>
             <div className="grid gap-3 sm:grid-cols-2">
-              <MonthPicker name="feeFrom" value={feeFrom} onChange={setFeeFrom} aria-label="Qaysi oydan boshlab" />
+              <MonthPicker name="feeFrom" value={feeFrom} onChange={changeFrom} aria-label="Qaysi oydan boshlab" />
               <p className="flex items-start gap-2 text-xs leading-relaxed text-ink-500 sm:pt-1">
                 <Info className="mt-0.5 size-3.5 shrink-0 text-brand-500" aria-hidden />
                 {feeChanged
                   ? `${formatNumber(feeAtFrom!)} → ${fee || "0"} so‘m. Undan oldingi oylar hisobi o‘zgarmaydi.`
-                  : "Narxni o‘zgartirsangiz, tanlangan oydan boshlab qo‘llanadi. O‘tgan oylar hisobi o‘zgarmaydi."}
+                  : editDiscount
+                    ? "Narx yoki chegirmani o‘zgartirsangiz, tanlangan oydan boshlab qo‘llanadi. O‘tgan oylar hisobi o‘zgarmaydi."
+                    : "Narxni o‘zgartirsangiz, tanlangan oydan boshlab qo‘llanadi. O‘tgan oylar hisobi o‘zgarmaydi."}
               </p>
             </div>
           </div>

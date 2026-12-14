@@ -89,3 +89,25 @@ export function normalizeDiscountTypes(raw: unknown): DiscountType[] {
     .map((t) => ({ id: t.id, name: t.name, kind: t.kind, value: t.value }))
     .slice(0, MAX_DISCOUNT_TYPES);
 }
+
+/** Tahrirlash formasida: o'quvchining hozirgi chegirmasi (turi o'chirilgan bo'lsa ham) o'zgarmasin. */
+export const KEEP_DISCOUNT = "keep";
+
+/**
+ * O'quvchini tahrirlash: `from` oyidan tanlangan chegirma (`wanted` — tur ID si, "" — chegirmasiz, KEEP_DISCOUNT — o'sha
+ * oydagisi qolsin). O'sha oydagi bilan bir xil bo'lsa — null (yozilmaydi). Tur topilmasa — xato.
+ */
+export function discountEdit(
+  history: DiscountChange[] | null | undefined,
+  from: string,
+  wanted: string,
+  types: DiscountType[],
+): { history: DiscountChange[]; text: string } | { error: string } | null {
+  if (wanted === KEEP_DISCOUNT) return null;
+  const cur = discountAt(history, from);
+  if (wanted === "") return cur ? { history: setDiscountFrom(history, from, null), text: "chegirma o‘chirildi" } : null;
+  if (cur?.typeId === wanted) return null;
+  const t = types.find((x) => x.id === wanted);
+  if (!t) return { error: "Chegirma turi topilmadi" };
+  return { history: setDiscountFrom(history, from, { typeId: t.id, name: t.name, kind: t.kind, value: t.value }), text: `${t.name} (${discountLabel(t)})` };
+}

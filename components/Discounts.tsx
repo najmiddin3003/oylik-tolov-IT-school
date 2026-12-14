@@ -7,7 +7,8 @@ import { BadgePercent, Check, ChevronLeft, ChevronRight, Pencil, Plus, Search, T
 import { addDiscountType, deleteDiscountType, setStudentDiscount, updateDiscountType } from "@/app/actions/discounts";
 import type { FormState } from "@/app/actions/types";
 import type { DiscountStudentRow } from "@/lib/data";
-import { applyDiscount, discountLabel, type DiscountType } from "@/lib/discounts";
+import { applyDiscount, discountAt, discountLabel, KEEP_DISCOUNT, type DiscountChange, type DiscountType } from "@/lib/discounts";
+import { compareMonths } from "@/lib/time";
 import { formatMoney, monthLabel } from "@/lib/time";
 import { MonthPicker, Select } from "./pickers";
 import { Switch } from "./Switch";
@@ -311,6 +312,65 @@ export function NewStudentDiscountField({ types, fee, error }: { types: Discount
         ) : (
           "Tanlansa — o‘qishni boshlagan oyidan qo‘llanadi."
         )}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * O'quvchini tahrirlash formasi: chegirma — narx bilan bir xil «qaysi oydan» (`month`). Tanlanmaguncha o'sha oydagi
+ * chegirma ko'rinadi va hech narsa yozilmaydi (`discountTouched` = 0); o'zgartirilsa — shu oydan yangi chegirma.
+ * `fee` — formadagi chegirmasiz (ro'yxat) narx: chegirmali narx shundan hisoblab ko'rsatiladi.
+ */
+export function EditStudentDiscountField({
+  types,
+  history,
+  month,
+  fee,
+  error,
+}: {
+  types: DiscountType[];
+  history: DiscountChange[];
+  month: string;
+  fee: number;
+  error?: string;
+}) {
+  const cur = discountAt(history, month);
+  // Hozirgi chegirma turi ro'yxatda bo'lmasa (o'chirilgan) — «o'zgarmasin» varianti
+  const curKnown = cur?.typeId ? types.some((t) => t.id === cur.typeId) : false;
+  const initial = cur ? (curKnown ? cur.typeId! : KEEP_DISCOUNT) : "";
+  const [picked, setPicked] = useState<string | null>(null);
+  const value = picked ?? initial;
+  const touched = picked !== null && picked !== initial;
+  const chosen: Pick<DiscountChange, "kind" | "value"> | null =
+    value === KEEP_DISCOUNT ? cur : value ? (types.find((t) => t.id === value) ?? null) : null;
+  const net = chosen && fee > 0 ? applyDiscount(fee, chosen) : null;
+  // Keyingi oylarga rejalashtirilgan o'zgarish — yangi tanlov uni bekor qiladi
+  const later = history.some((h) => compareMonths(h.from, month) > 0);
+  const options = [
+    { value: "", label: "Chegirmasiz" },
+    ...(cur && !curKnown ? [{ value: KEEP_DISCOUNT, label: cur.name || "Hozirgi chegirma", hint: `${discountLabel(cur)} · eski tur` }] : []),
+    ...types.map((t) => ({ value: t.id, label: t.name, hint: discountLabel(t) })),
+  ];
+  return (
+    <div>
+      <span className={labelCls}>Chegirma</span>
+      <input type="hidden" name="discountTouched" value={touched ? "1" : "0"} />
+      <Select name="discountType" value={value} onChange={setPicked} searchable={false} aria-label="Chegirma" invalid={!!error} options={options} />
+      <FieldError msg={error} />
+      <p className="num mt-1.5 text-xs leading-relaxed text-ink-500">
+        {net !== null ? (
+          <>
+            Chegirma bilan: <b className="font-semibold text-emerald-700">{formatMoney(net)}</b>
+            {touched ? ` — ${monthLabel(month)} dan.` : ` (${monthLabel(month)}).`}
+          </>
+        ) : touched ? (
+          `${monthLabel(month)} dan chegirmasiz.`
+        ) : (
+          "Tanlansa — pastdagi oydan qo‘llanadi."
+        )}
+        {touched ? " O‘tgan oylar hisobi o‘zgarmaydi." : ""}
+        {touched && later ? " Keyingi oylarga rejalashtirilgan chegirma o‘zgarishi bekor bo‘ladi." : ""}
       </p>
     </div>
   );
