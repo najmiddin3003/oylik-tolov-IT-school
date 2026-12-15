@@ -364,7 +364,8 @@ function PaymentFields({
 /** Ortiqcha summa qaysi oylarga yozilishi (saqlashdan oldin ko'rinadi; server ham shu qoida bilan taqsimlaydi). */
 function SplitPreview({ st, month, amount }: { st: StudentOption; month: string; amount: number }) {
   const fee = (m: string) => netFee(st, m);
-  if (!amount || amount <= Math.max(0, fee(month) - (st.paid[month] ?? 0))) return null;
+  // Server ham shunday: shu oy narxi 0 bo'lsa (masalan, tugatgandan keyingi oy) — taqsimlanmaydi, hammasi shu oyga
+  if (!amount || fee(month) <= 0 || amount <= Math.max(0, fee(month) - (st.paid[month] ?? 0))) return null;
   const back = shiftMonth(month, -12);
   const earliest = st.startMonth > back ? st.startMonth : back;
   const parts = allocateWithDebts(amount, fee, month, new Map(Object.entries(st.paid)), earliest);

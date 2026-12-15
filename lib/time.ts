@@ -82,8 +82,9 @@ export function isoToDate(iso: string): Date | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (!m) return null;
   const utc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
-  const d = new Date(utc - TZ_OFFSET_MINUTES * 60_000);
-  return Number.isNaN(d.getTime()) ? null : d;
+  // Mavjud bo'lmagan sana ("2026-02-31", "2026-13-01") boshqa kunga aylanib ketmasin — rad etiladi
+  if (Number.isNaN(utc) || new Date(utc).toISOString().slice(0, 10) !== iso) return null;
+  return new Date(utc - TZ_OFFSET_MINUTES * 60_000);
 }
 
 export function formatDate(d: Date | string | null | undefined): string {

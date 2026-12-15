@@ -102,7 +102,10 @@ export async function GET(request: Request, ctx: RouteContext<"/api/export/[kind
 
   if (kind === "tolovlar") {
     const dayFilter = isoToDate(p("day")) ? p("day") : "";
-    const { rows, total } = await listPayments(month, { q: p("q"), method: p("method") in METHOD ? p("method") : "", day: dayFilter });
+    // To'lovlar sahifasidagi kabi: «Barcha oylar» yoki tanlangan oy (administratorda standart — barcha oylar)
+    const scope = p("scope") === "all" || p("scope") === "month" ? p("scope") : role === "admin" ? "all" : "month";
+    const allMonths = scope === "all" && !dayFilter;
+    const { rows, total } = await listPayments(month, { q: p("q"), method: p("method") in METHOD ? p("method") : "", day: dayFilter, all: allMonths });
     const data = [
       headerRow(["Sana", "O‘quvchi", "Qaysi oy uchun", "Summa", "Usul", "Izoh", "Kim kiritgan"]),
       ...rows.map((r) => [
@@ -125,8 +128,8 @@ export async function GET(request: Request, ctx: RouteContext<"/api/export/[kind
       },
       await summarySheet(month, viewer),
     ];
-    await logActivity(session, "export.tolovlar", `Excel yuklab olindi: to‘lovlar — ${dayFilter || monthLabel(month)}`);
-    return xlsxResponse(sheets, dayFilter ? `tolovlar-${dayFilter}.xlsx` : `tolovlar-${month}.xlsx`);
+    await logActivity(session, "export.tolovlar", `Excel yuklab olindi: to‘lovlar — ${dayFilter || (allMonths ? "barcha oylar" : monthLabel(month))}`);
+    return xlsxResponse(sheets, dayFilter ? `tolovlar-${dayFilter}.xlsx` : allMonths ? "tolovlar-barcha-oylar.xlsx" : `tolovlar-${month}.xlsx`);
   }
 
   // O'qituvchi o'z o'quvchilari ro'yxatini yuklay oladi; qolganlari — faqat rahbar uchun
