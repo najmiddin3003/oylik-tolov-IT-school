@@ -52,3 +52,16 @@ test("o'qishni tugatish: sana tekshiruvi", () => {
   assert.ok(endDateError("2028-01-01", "2026-09-01", "2026-11-20"), "juda uzoq");
   assert.ok(endDateError("20.11.2026", "2026-09-01", "2026-11-20"));
 });
+
+test("nofaol: nofaol qilingan oydan keyin qarz o'smaydi", () => {
+  const s = { startMonth: "2026-09", active: false, endIso: null, inactiveIso: "2026-11-15" };
+  assert.deepEqual(
+    ["2026-08", "2026-09", "2026-10", "2026-11", "2026-12", "2027-01"].map((m) => owesFor(m, s)),
+    [false, true, true, true, false, false],
+  );
+  // 1-sanada nofaol qilinsa — o'sha oy hisoblanmaydi (tugatish sanasi qoidasi)
+  assert.equal(owesFor("2026-11", { ...s, inactiveIso: "2026-11-01" }), false);
+  // Sanasi yozilmagan eski «Nofaol» — avvalgidek hisoblanmaydi; faol bo'lsa sana e'tiborga olinmaydi
+  assert.equal(owesFor("2026-10", { ...s, inactiveIso: null }), false);
+  assert.equal(owesFor("2027-01", { ...s, active: true }), true);
+});

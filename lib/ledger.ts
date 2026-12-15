@@ -25,6 +25,8 @@ export type StudentLean = {
   monthlyFee: number;
   feeHistory?: { from?: string | null; fee?: number | null }[] | null;
   active?: boolean | null;
+  /** «Nofaol» qilingan sana (lib/enrollment.ts → owesFor) */
+  inactiveAt?: Date | null;
   startDate: Date;
   /** O'qishni tugatgan sana (lib/enrollment.ts) */
   endDate?: Date | null;
@@ -80,6 +82,12 @@ export function endIsoOf(s: { endDate?: Date | string | null }): string | null {
   return typeof s.endDate === "string" ? s.endDate.slice(0, 10) : dateToISO(s.endDate);
 }
 
+/** «Nofaol» qilingan sana "YYYY-MM-DD" (faol yoki sana yozilmagan — null). */
+export function inactiveIsoOf(s: { active?: boolean | null; inactiveAt?: Date | string | null }): string | null {
+  if (s.active !== false || !s.inactiveAt) return null;
+  return typeof s.inactiveAt === "string" ? s.inactiveAt.slice(0, 10) : dateToISO(s.inactiveAt);
+}
+
 /** Hozir o'qiyotgan o'quvchi (nofaol ham, arxivda ham emas) — ro'yxatlar va hisoblagichlar uchun. */
 export function isCurrent(s: { active?: boolean | null; endDate?: Date | string | null }, today = todayISO()): boolean {
   return isCurrentStudent(s, endIsoOf(s), today);
@@ -129,7 +137,7 @@ export const loadStudents = cache(async (): Promise<StudentLean[]> => {
   await ensureStudentSeqs();
   const list = await Student.find(
     {},
-    { fullName: 1, phone: 1, group: 1, monthlyFee: 1, feeHistory: 1, discountHistory: 1, active: 1, startDate: 1, endDate: 1, seq: 1, lessons: 1, teacher: 1 },
+    { fullName: 1, phone: 1, group: 1, monthlyFee: 1, feeHistory: 1, discountHistory: 1, active: 1, inactiveAt: 1, startDate: 1, endDate: 1, seq: 1, lessons: 1, teacher: 1 },
   )
     .sort({ fullName: 1 })
     .limit(5000)
@@ -153,7 +161,7 @@ export function toRow(s: StudentLean, paidMap: Map<string, number>, month: strin
   const paid = paidMap.get(String(s._id)) ?? 0;
   const endDate = endIsoOf(s);
   const startMonth = monthOfDate(s.startDate);
-  const owing = owesFor(month, { startMonth, active: s.active, endIso: endDate });
+  const owing = owesFor(month, { startMonth, active: s.active, endIso: endDate, inactiveIso: inactiveIsoOf(s) });
   return {
     id: String(s._id),
     seq: s.seq ?? null,

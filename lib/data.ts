@@ -23,6 +23,7 @@ import {
   discountHistoryOf,
   withDiscounts,
   todayAway,
+  inactiveIsoOf,
   type AwayStatus,
   toRow,
   type PayStatus,
@@ -31,7 +32,7 @@ import {
 } from "./ledger";
 import { Attendance, Payment, Salary, SheetArchive, SmsLog, Staff, Student, SyncIgnore, SyncRun, Task, type MismatchKind, type PaymentMethod } from "./models";
 import { suggestedArchiveMonth } from "./sheet-archive";
-import { lastBilledMonth, studentStatus, type StudentStatus } from "./enrollment";
+import { lastBilledMonth, owesFor, studentStatus, type StudentStatus } from "./enrollment";
 import { discountAt, netFee, type DiscountChange, type DiscountType } from "./discounts";
 import { parentSmsPreview } from "./parent-sms";
 import { attendanceDay, pendingAttendance, pendingFollowUps, type FollowUp, type PendingAttendance } from "./attendance";
@@ -92,6 +93,8 @@ export type StudentDetail = {
   status: StudentStatus;
   /** «Faol / Nofaol» belgisi (tahrirlash formasi uchun; arxiv holati — `status`) */
   active: boolean;
+  /** «Nofaol» qilingan sana ("YYYY-MM-DD"; faol yoki sana yozilmagan — null) */
+  inactiveDate: string | null;
   note: string;
   /** Dars jadvali (kunlar va vaqt) */
   lessons: Lesson[];
@@ -782,6 +785,7 @@ export async function getStudent(id: string): Promise<StudentDetail | null> {
     endDate: endIsoOf(s),
     status: studentStatus(s.active, endIsoOf(s), todayISO()),
     active: s.active ?? true,
+    inactiveDate: inactiveIsoOf(s),
     note: s.note ?? "",
     lessons: normalizeLessons(s.lessons),
     away: (await todayAway()).get(String(s._id)) ?? null,
@@ -815,9 +819,11 @@ export async function getStudentPayments(student: StudentDetail) {
   const lastBilled = student.endDate ? lastBilledMonth(student.endDate) : null;
   const last = lastBilled && compareMonths(lastBilled, now) < 0 ? lastBilled : now;
   const feeOf = (m: string) => netFee(student, m);
+  // Qarz ro'yxatlari bilan bir xil qoida: «Nofaol» bo'lsa — nofaol qilingan oydan keyin qarz o'smaydi
+  const owes = (m: string) => owesFor(m, { startMonth: start, active: student.active, endIso: student.endDate, inactiveIso: student.inactiveDate });
   // boshlanish oyidan oxirgi oygacha (ko'pi bilan 36 oy) + oldindan to'langan oylar
   const all = new Set(byMonth.keys());
-  for (let i = 0, m = last; i < 36 && compareMonths(m, start) >= 0; i++, m = shiftMonth(m, -1)) all.add(m);
+  for (let i = 0, m = last; i < 36 && compareMonths(m, start) >= 0; i++, m = shiftMonth(m, -1)) if (owes(m)) all.add(m);
   const months = [...all]
     .sort((a, b) => compareMonths(b, a))
     .map((month) => {
@@ -827,7 +833,7 @@ export async function getStudentPayments(student: StudentDetail) {
     });
 
   const totalDebt = months
-    .filter((x) => compareMonths(x.month, last) <= 0 && compareMonths(x.month, start) >= 0)
+    .filter((x) => compareMonths(x.month, last) <= 0 && compareMonths(x.month, start) >= 0 && owes(x.month))
     .reduce((sum, x) => sum + Math.max(0, x.fee - x.paid), 0);
   const totalPaid = rows.reduce((s, r) => s + r.amount, 0);
   // Tugatgandan keyingi oylarga to'langan (oldindan to'lov) — ortiqcha, qaytarish yoki qarzga o'tkazish kerak

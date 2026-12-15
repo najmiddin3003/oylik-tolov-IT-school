@@ -14,6 +14,8 @@ const studentSchema = new Schema(
     /** O'qishni tugatgan sana (Toshkent yarim tuni): shu kundan davomat, keyingi oydan to'lov hisoblanmaydi; kelgach — «Arxiv» */
     endDate: { type: Date, default: null },
     active: { type: Boolean, default: true },
+    /** «Nofaol» qilingan sana (Toshkent yarim tuni): shu kun tushgan oydan keyin qarz o'smaydi (lib/enrollment.ts → owesFor) */
+    inactiveAt: { type: Date, default: null },
     note: { type: String, trim: true, default: "", maxlength: 1000 },
     /** Tartib raqami (#001) — o'chirilgan o'quvchining raqami qayta berilmaydi */
     seq: { type: Number, default: null },
