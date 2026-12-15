@@ -5,7 +5,7 @@ import mongoose from "mongoose";
 import { overpaymentMoves, type Move } from "./allocate";
 import { connectDB } from "./db";
 import { owesFor } from "./enrollment";
-import { endIsoOf, LIVE, loadStudents, studentFee } from "./ledger";
+import { endIsoOf, inactiveIsoOf, LIVE, loadStudents, studentFee } from "./ledger";
 import { Payment } from "./models";
 import { compareMonths, currentMonth, monthOfDate, shiftMonth } from "./time";
 
@@ -52,7 +52,8 @@ export async function findOverpayments(onlyStudent?: string): Promise<OverpayRow
     if (!p || (onlyStudent && id !== onlyStudent)) continue;
     const startMonth = monthOfDate(s.startDate);
     const endIso = endIsoOf(s);
-    const fee = (m: string) => (owesFor(m, { startMonth, active: s.active, endIso }) ? studentFee(s, m) : 0);
+    const inactiveIso = inactiveIsoOf(s);
+    const fee = (m: string) => (owesFor(m, { startMonth, active: s.active, endIso, inactiveIso }) ? studentFee(s, m) : 0);
     const moves = overpaymentMoves(windowMonths(startMonth), fee, p);
     if (!moves.length) continue;
     const first = moves.reduce((a, x) => (x.to < a ? x.to : a), moves[0].to);

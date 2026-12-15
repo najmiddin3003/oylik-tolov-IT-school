@@ -125,7 +125,7 @@ export async function saveStudent(
 
   let savedId: string;
   if (id) {
-    const existing = await Student.findById(id, { monthlyFee: 1, feeHistory: 1, endDate: 1, discountHistory: 1 }).lean<StudentLean>();
+    const existing = await Student.findById(id, { monthlyFee: 1, feeHistory: 1, endDate: 1, discountHistory: 1, active: 1, inactiveAt: 1 }).lean<StudentLean>();
     if (!existing) return { error: "O‘quvchi topilmadi" };
     // Chegirma (tanlangan oydan; o'tgan oylar hisobi o'zgarmaydi)
     let discount: { history: DiscountChange[]; text: string } | null = null;
@@ -143,7 +143,15 @@ export async function saveStudent(
     }
     await Student.updateOne(
       { _id: id },
-      { $set: { ...base, ...fees, ...(discount ? { discountHistory: discount.history } : {}) } },
+      {
+        $set: {
+          ...base,
+          ...fees,
+          ...(discount ? { discountHistory: discount.history } : {}),
+          // «Nofaol» qilingan kun yoziladi (shu oydan keyin qarz o'smaydi); allaqachon nofaol bo'lsa — sana o'zgarmaydi
+          inactiveAt: active ? null : existing.active === false ? (existing.inactiveAt ?? null) : isoToDate(todayISO()),
+        },
+      },
       { runValidators: true },
     );
     savedId = id;
@@ -161,7 +169,14 @@ export async function saveStudent(
     const discount = newStudentDiscount(str(formData, "discountType"), settings, startMonth);
     if ("error" in discount) return { fieldErrors: { discountType: discount.error } };
     const feeHistory = standardFee(settings, startMonth) === monthlyFee ? changesAfter(settings.feeSchedule, startMonth) : [];
-    const created = await Student.create({ ...base, monthlyFee: monthlyFee!, feeHistory, discountHistory: discount.history, seq: await nextStudentSeq() });
+    const created = await Student.create({
+      ...base,
+      inactiveAt: active ? null : isoToDate(todayISO()),
+      monthlyFee: monthlyFee!,
+      feeHistory,
+      discountHistory: discount.history,
+      seq: await nextStudentSeq(),
+    });
     savedId = String(created._id);
     await storePhoto("student", savedId, photo);
     await logActivity(
@@ -215,7 +230,7 @@ export async function saveStudentByTeacher(id: string, _prev: FormState, formDat
   redirect(`/students/${id}`);
 }
 
-/** Kim qaysi o'quvchini boshqaradi: rahbar — hammasini, o'qituvchi — faqat o'ziga biriktirilganini (o'chirish, tugatish). */
+/** Kim qaysi o'quvchini boshqaradi: rahbar — hammasini, o'qituvchi — faqat o'ziga biriktirilganini (tugatish, arxivdan qaytarish). */
 async function managerScope() {
   const session = await requireRole(["owner", "teacher"], { fresh: true });
   const own = session.role === "teacher" ? { teacher: session.staffId } : {};
@@ -250,7 +265,7 @@ export async function restoreStudent(studentId: string): Promise<void> {
   const { session, own } = await managerScope();
   if (!isId(studentId)) return;
   await connectDB();
-  const s = await Student.findOneAndUpdate({ _id: studentId, ...own }, { $set: { endDate: null, active: true } }, { projection: { fullName: 1, endDate: 1 } }).lean();
+  const s = await Student.findOneAndUpdate({ _id: studentId, ...own }, { $set: { endDate: null, active: true, inactiveAt: null } }, { projection: { fullName: 1, endDate: 1 } }).lean();
   if (s) await logActivity(session, "student.restore", `${s.fullName}: arxivdan qaytarildi${s.endDate ? ` (tugatish sanasi ${formatDate(s.endDate)} bekor qilindi)` : ""}`);
   await dataChanged();
 }
@@ -274,13 +289,12 @@ export async function finishStudentsBulk(ids: string[], endIso: string): Promise
   return { count: ok.length, skipped: docs.length - ok.length };
 }
 
-/** O'quvchini va uning barcha to'lovlarini (arxivdagilari bilan) o'chiradi. */
+/** O'quvchini va uning barcha to'lovlarini (arxivdagilari bilan) o'chiradi. Faqat rahbar: to'lovlar tushum va oyliklarga kiradi. */
 export async function deleteStudent(id: string, redirectTo: string | null): Promise<void> {
-  // Rahbar — istalgan o'quvchini, o'qituvchi — faqat o'ziga biriktirilganini (to'lovlari bilan)
-  const { session, own } = await managerScope();
+  const session = await requireOwner({ fresh: true });
   if (!isId(id)) return;
   await connectDB();
-  const removed = await Student.findOneAndDelete({ _id: id, ...own }).lean();
+  const removed = await Student.findOneAndDelete({ _id: id }).lean();
   if (!removed) return;
   const payments = await Payment.deleteMany({ student: id });
   await Photo.deleteOne({ owner: "student", ref: id });
@@ -303,7 +317,9 @@ export async function bulkStudents(action: "activate" | "deactivate" | "delete",
     await Student.deleteMany({ _id: { $in: valid } });
     await Photo.deleteMany({ owner: "student", ref: { $in: valid } });
   } else {
-    await Student.updateMany({ _id: { $in: valid } }, { $set: { active: action === "activate" } });
+    if (action === "activate") await Student.updateMany({ _id: { $in: valid } }, { $set: { active: true, inactiveAt: null } });
+    // Faqat hozir faol bo'lganlariga nofaol qilingan kun yoziladi (allaqachon nofaollarning sanasi o'zgarmaydi)
+    else await Student.updateMany({ _id: { $in: valid }, active: { $ne: false } }, { $set: { active: false, inactiveAt: isoToDate(todayISO()) } });
   }
   const verb = action === "delete" ? "o‘chirildi (to‘lovlari bilan)" : action === "activate" ? "faol qilindi" : "nofaol qilindi";
   await logActivity(session, "student.bulk", `${valid.length} ta o‘quvchi ${verb}`);

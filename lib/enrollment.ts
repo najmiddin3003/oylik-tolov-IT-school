@@ -48,14 +48,19 @@ export function isCurrentStudent(s: { active?: boolean | null }, endIso: string 
 }
 
 /**
- * Shu oy uchun to'lashi kerakmi: o'qishni boshlagan va tugatish sanasigacha. Tugatish sanasi bo'lmasa — faqat faol
- * o'quvchi (eski «Nofaol» belgisi hisobni to'xtatadi). Tugatish sanasi bor bo'lsa — «Nofaol»dan qat'i nazar o'sha
- * sanagacha hisoblanadi (to'lanmagan oylar qarz bo'lib qoladi).
+ * Shu oy uchun to'lashi kerakmi: o'qishni boshlagan va tugatish sanasigacha. Tugatish sanasi bor bo'lsa — «Nofaol»dan
+ * qat'i nazar o'sha sanagacha hisoblanadi (to'lanmagan oylar qarz bo'lib qoladi). Tugatish sanasi bo'lmasa: faol — har oy;
+ * «Nofaol» — nofaol qilingan kungacha (`inactiveIso`, tugatish sanasi qoidasi bilan), undan keyin qarz o'smaydi.
+ * Sanasi yozilmagan eski «Nofaol» belgisi hisobni butunlay to'xtatadi (avvalgidek).
  */
-export function owesFor(month: string, v: { startMonth: string; active?: boolean | null; endIso: string | null | undefined }): boolean {
+export function owesFor(
+  month: string,
+  v: { startMonth: string; active?: boolean | null; endIso: string | null | undefined; inactiveIso?: string | null },
+): boolean {
   if (month < v.startMonth) return false;
   if (v.endIso) return billedUntil(month, v.endIso);
-  return v.active !== false;
+  if (v.active !== false) return true;
+  return v.inactiveIso ? billedUntil(month, v.inactiveIso) : false;
 }
 
 /** "2026-11-20" + kun */

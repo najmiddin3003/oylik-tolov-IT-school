@@ -188,8 +188,8 @@ async function StudentView({
               To‘lov
             </a>
           )}
-          {/* O'chirish — rahbar va o'z o'quvchisiga o'qituvchi */}
-          <>
+          {/* O'chirish — faqat rahbar (to'lovlari bilan o'chadi) */}
+          {readOnly ? null : (
               <ConfirmAction
                 action={deleteStudent.bind(null, student.id, "/students")}
                 confirmText={`${student.fullName} va uning barcha to‘lovlari o‘chirib yuborilsinmi? Bu amalni qaytarib bo‘lmaydi.`}
@@ -199,7 +199,7 @@ async function StudentView({
               >
                 <Trash2 className="size-[18px]" strokeWidth={1.8} aria-hidden />
               </ConfirmAction>
-          </>
+          )}
         </div>
       </div>
 
