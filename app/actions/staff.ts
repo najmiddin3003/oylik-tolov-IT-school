@@ -203,6 +203,7 @@ export async function deleteStaff(id: string): Promise<void> {
   await clearCourseTeacher(id);
   await Staff.deleteOne({ _id: id });
   await logActivity(session, "staff.delete", `Ro‘yxatdan o‘chirildi: ${staff.name}`);
+  await dataChanged();
   redirect("/staff");
 }
 

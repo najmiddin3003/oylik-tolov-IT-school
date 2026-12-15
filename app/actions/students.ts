@@ -87,6 +87,7 @@ export async function saveStudent(
   }
   const monthlyFee = parseAmount(feeRaw);
   if (monthlyFee === null || monthlyFee < 0) fieldErrors.monthlyFee = "Oylik to‘lov summasini kiriting";
+  else if (monthlyFee > 100_000_000) fieldErrors.monthlyFee = "Summa juda katta — tekshirib ko‘ring";
   const startDate = isoToDate(startRaw);
   if (!startDate) fieldErrors.startDate = "Boshlagan sanani tanlang";
   const feeFrom = isValidMonth(feeFromRaw) ? feeFromRaw : currentMonth();
@@ -169,6 +170,8 @@ export async function saveStudent(
       `Yangi o‘quvchi: ${fullName}${group ? ` (${group})` : ""}, oylik ${formatMoney(monthlyFee!)}${discount.label ? `, chegirma: ${discount.label}` : ""}`,
     );
   }
+  // Narx/holat o'zgargani boshqa sahifalarda ham darhol ko'rinsin (redirect brauzer keshini o'zi tozalamaydi)
+  await dataChanged();
   redirect(`/students/${savedId}`);
 }
 
@@ -208,6 +211,7 @@ export async function saveStudentByTeacher(id: string, _prev: FormState, formDat
   if (!res.matchedCount) return { error: "Bu o‘quvchi sizga biriktirilmagan" };
   await storePhoto("student", id, photo);
   await logActivity(session, "student.edit", `O‘quvchi ma’lumotlari o‘zgartirildi: ${fullName}`);
+  await dataChanged();
   redirect(`/students/${id}`);
 }
 
@@ -281,9 +285,10 @@ export async function deleteStudent(id: string, redirectTo: string | null): Prom
   const payments = await Payment.deleteMany({ student: id });
   await Photo.deleteOne({ owner: "student", ref: id });
   await logActivity(session, "student.delete", `O‘chirildi: ${removed.fullName} (${payments.deletedCount} ta to‘lovi bilan)`);
+  // redirect() xato tashlab chiqadi — kesh undan oldin tozalanadi
+  await dataChanged();
   // Faqat o'quvchilar ro'yxatiga qaytariladi (boshqa manzilga yo'naltirib bo'lmaydi)
   if (redirectTo === "/students") redirect("/students");
-  await dataChanged();
 }
 
 /** Tanlangan o'quvchilar ustida amal: faol/nofaol qilish yoki o'chirish (to'lovlari bilan). */

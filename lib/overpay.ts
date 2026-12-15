@@ -78,12 +78,14 @@ export async function applyMoves(studentId: string, moves: Move[], by: "owner" |
     for (const d of docs) {
       if (rest <= 0) break;
       if (d.amount <= rest) {
-        await Payment.updateOne({ _id: d._id, ...LIVE, amount: d.amount, month: mv.from }, { $set: { month: mv.to } });
+        // Shu orada o'zgargan (tahrirlangan, arxivlangan) yozuv ko'chirilgan deb hisoblanmaydi
+        const res = await Payment.updateOne({ _id: d._id, ...LIVE, amount: d.amount, month: mv.from }, { $set: { month: mv.to } });
+        if (!res.modifiedCount) continue;
         rest -= d.amount;
       } else {
         // Ikkiga bo'linadi: qolgani o'z oyida, ko'chirilgani — oldingi oyga (bir xil chek, sana va usul)
         const res = await Payment.updateOne(
-          { _id: d._id, ...LIVE, amount: d.amount },
+          { _id: d._id, ...LIVE, amount: d.amount, month: mv.from },
           { $set: { amount: d.amount - rest, editedAt: new Date(), editedBy: by, originalAmount: d.originalAmount ?? d.amount } },
         );
         if (!res.modifiedCount) continue;

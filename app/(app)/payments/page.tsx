@@ -131,7 +131,8 @@ async function Payments({ searchParams }: { searchParams: PageProps<"/payments">
   const unscheduled = debtors.filter((r) => !r.lessons.length).length;
   const planDone = totals.expected - totals.debt;
   const planPct = totals.expected ? Math.round((planDone / totals.expected) * 100) : 0;
-  const exportQs = new URLSearchParams({ month, ...(q ? { q } : {}), ...(method ? { method } : {}), ...(day ? { day } : {}) });
+  // Excel ekrandagi ro'yxat bilan bir xil: «Barcha oylar» tanlangan bo'lsa — barcha oylar to'lovlari
+  const exportQs = new URLSearchParams({ month, scope, ...(q ? { q } : {}), ...(method ? { method } : {}), ...(day ? { day } : {}) });
   const qs = (extra: Record<string, string>) =>
     `/payments?${new URLSearchParams({ month, ...(q ? { q } : {}), ...(method ? { method } : {}), ...(day ? { day } : {}), ...extra })}`;
 
