@@ -179,6 +179,18 @@ export function mainPeriodKeys(keys: string[]): string[] {
   return keys.filter((k) => k.slice(0, 7) >= from && k.slice(0, 7) <= to).sort();
 }
 
+/**
+ * Sarlavha qatori: birinchi 10 qatordan ism va summa (yoki naqd/plastik) ustuni topilgan birinchisi. Topilmasa — null
+ * (masalan, jadvalning hisobot varag'i).
+ */
+export function findHeader(rows: string[][], columns: ColumnNames): { row: number; idx: ColumnIndex } | null {
+  for (let r = 0; r < Math.min(rows.length, 10); r++) {
+    const idx = locateColumns(rows[r] ?? [], columns);
+    if (idx.name !== -1 && (idx.amount !== -1 || idx.cash !== -1 || idx.card !== -1)) return { row: r, idx };
+  }
+  return null;
+}
+
 export function parseSheet(rows: string[][], columns: ColumnNames, opts: ParseOptions): ParsedSheet {
   const skipped: ParsedSheet["skipped"] = [];
   const empty = (basis: SheetBasis, missingColumns: string[]): ParsedSheet => ({
@@ -192,20 +204,11 @@ export function parseSheet(rows: string[][], columns: ColumnNames, opts: ParseOp
     filteredByCourse: {},
   });
 
-  // Sarlavha qatori: birinchi 10 qatordan ism va summa (yoki naqd/plastik) ustuni topilgan birinchisi
-  let headerIdx = -1;
-  let idx = {} as ColumnIndex;
-  for (let r = 0; r < Math.min(rows.length, 10); r++) {
-    const candidate = locateColumns(rows[r] ?? [], columns);
-    if (candidate.name !== -1 && (candidate.amount !== -1 || candidate.cash !== -1 || candidate.card !== -1)) {
-      headerIdx = r;
-      idx = candidate;
-      break;
-    }
-  }
-  if (headerIdx === -1) {
+  const header = findHeader(rows, columns);
+  if (!header) {
     return empty("date", [`ism («${columns.name}»)`, `summa («${columns.amount}»)`]);
   }
+  const { row: headerIdx, idx } = header;
 
   const basis: SheetBasis = idx.month !== -1 ? "month" : "date";
   const missingColumns: string[] = [];

@@ -3,10 +3,16 @@
 // Ikki usul:
 //  1) Service account (maxfiy jadval uchun tavsiya): GOOGLE_SERVICE_ACCOUNT_EMAIL + GOOGLE_PRIVATE_KEY
 //     .env da bo'lsa, Sheets API orqali o'qiladi. Jadvalni shu email bilan "Ko'ruvchi" qilib ulashish kerak.
-//  2) Kalitsiz: jadval "Havolaga ega har kim ko'ra oladi" bo'lsa, CSV eksport orqali o'qiladi.
+//  2) Kalitsiz: jadval "Havolaga ega har kim ko'ra oladi" bo'lsa, CSV eksport orqali o'qiladi. Egasi yuklab olishni
+//     taqiqlagan bo'lsa (eksport 401) — jadvalning HTML ko'rinishidan (…/htmlview) o'qiladi.
+//
+// Havolada varaq ko'rsatilmagan bo'lsa (…/edit?usp=sharing) va birinchi varaqda ism/summa ustunlari bo'lmasa
+// (masalan, «Asosiy» hisobot varag'i), keyingi varaqlardan ustunlari mos kelgan birinchisi olinadi.
 import { importPKCS8, SignJWT } from "jose";
+import { findHeader, type ColumnNames } from "./compare";
 import { parseCSV } from "./csv";
 import { filenameFromDisposition, sanitizeSheetHtml } from "./sheet-archive-rules";
+import { isSheetHtml, parseSheetHtmlRows, parseSheetTabs, sheetRowsFromMap } from "./sheet-html";
 import { readZip } from "./zip";
 
 type SheetSource =
@@ -59,27 +65,122 @@ export function parseSheetUrl(raw: string): SheetSource | null {
 
 export class SheetError extends Error {}
 
-export async function fetchSheetRows(sheetUrl: string): Promise<string[][]> {
-  return (await readSheet(sheetUrl)).rows;
+/** CSV eksport yopiq (jadval ulashilmagan yoki egasi yuklab olishni taqiqlagan). */
+class SheetClosedError extends SheetError {}
+
+const SHARE_HINT =
+  "Jadvalni o'qib bo'lmadi. Jadvalda «Ulashish → Havolaga ega har kim → Ko'ruvchi» yoqilganini tekshiring " +
+  "yoki .env ga service account kalitini qo'shing.";
+
+/** `columns` berilsa — havolada varaq ko'rsatilmaganda shu ustunlar bor varaq tanlanadi. */
+export async function fetchSheetRows(sheetUrl: string, columns?: ColumnNames): Promise<string[][]> {
+  return (await readSheet(sheetUrl, columns)).rows;
 }
 
-/** Jadval qiymatlari va (bilinsa) nomlari: jadval nomi («Chortoq tumani oktabr») va varaq nomi («O'quvchilar»). */
-type SheetRead = { rows: string[][]; title: string; tab: string };
+/**
+ * Jadval qiymatlari va (bilinsa) nomlari: jadval nomi («Chortoq tumani oktabr»), varaq nomi («O'quvchilar») va
+ * o'qilgan varaqning gid'i (havolada bo'lmasa ham, varaq tanlangan bo'lsa).
+ */
+type SheetRead = { rows: string[][]; title: string; tab: string; gid?: string | null };
 
-async function readSheet(sheetUrl: string): Promise<SheetRead> {
+type Accept = ((rows: string[][]) => boolean) | null;
+
+async function readSheet(sheetUrl: string, columns?: ColumnNames): Promise<SheetRead> {
   const source = parseSheetUrl(sheetUrl);
   if (!source) throw new SheetError("Google Sheets havolasi noto'g'ri");
+  if (source.kind === "csv") return fetchCsv(source.url);
 
-  if (source.kind === "gsheet" && hasServiceAccount()) {
-    return fetchViaApi(source.id, source.gid);
+  // Havolada varaq ko'rsatilgan bo'lsa — faqat o'sha varaq; aks holda ism/summa ustunlari bor birinchi varaq
+  const accept: Accept = columns && !source.gid ? (rows) => findHeader(rows, columns) !== null : null;
+  if (hasServiceAccount()) return fetchViaApi(source.id, source.gid, accept);
+  return readPublicSheet(source.id, source.gid, accept);
+}
+
+const csvExportUrl = (id: string, gid: string | null) =>
+  `https://docs.google.com/spreadsheets/d/${id}/export?format=csv${gid ? `&gid=${gid}` : ""}`;
+
+/** Kalitsiz o'qish: CSV eksport, u yopiq bo'lsa — HTML ko'rinish. */
+async function readPublicSheet(id: string, gid: string | null, accept: Accept): Promise<SheetRead> {
+  let first: SheetRead;
+  try {
+    first = await fetchCsv(csvExportUrl(id, gid));
+  } catch (err) {
+    if (!(err instanceof SheetClosedError)) throw err;
+    return readSheetHtml(id, gid, accept);
   }
-  const csvUrl =
-    source.kind === "csv"
-      ? source.url
-      : `https://docs.google.com/spreadsheets/d/${source.id}/export?format=csv${
-          source.gid ? `&gid=${source.gid}` : ""
-        }`;
-  return fetchCsv(csvUrl);
+  if (!accept || accept(first.rows)) return { ...first, gid };
+  // Birinchi varaqda kerakli ustunlar yo'q — boshqa varaqlar (ro'yxatni olib bo'lmasa — birinchisi qoladi)
+  const list = await fetchTabList(id).catch(() => null);
+  for (const t of list?.tabs.slice(1) ?? []) {
+    const r = await fetchCsv(csvExportUrl(id, t.gid)).catch(() => null);
+    if (r && accept(r.rows)) return { ...r, title: r.title || list!.title, gid: t.gid };
+  }
+  return first;
+}
+
+const htmlViewUrl = (id: string) => `https://docs.google.com/spreadsheets/d/${id}/htmlview`;
+
+async function fetchHtml(url: string): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(url, { redirect: "follow", cache: "no-store", signal: AbortSignal.timeout(30_000) });
+  } catch (err) {
+    throw new SheetError(`Jadvalga ulanib bo'lmadi: ${(err as Error).message}`);
+  }
+  if (!res.ok) throw new SheetClosedError(SHARE_HINT);
+  const text = await res.text();
+  if (text.length > MAX_EXPORT_BYTES) throw new SheetError("Jadval sahifasi juda katta");
+  return text;
+}
+
+/** Jadval nomi va varaqlari (…/htmlview — jadval havola orqali ochiq bo'lsa). */
+async function fetchTabList(id: string): Promise<{ title: string; tabs: { name: string; gid: string }[] }> {
+  const list = parseSheetTabs(await fetchHtml(htmlViewUrl(id)));
+  if (!list.tabs.length) throw new SheetClosedError(SHARE_HINT);
+  return list;
+}
+
+const HTML_PAGE_ROWS = 1000;
+const HTML_MAX_PAGES = 20;
+
+/**
+ * Bitta varaqni HTML ko'rinishidan o'qish: 1000 qatorli bo'laklar bilan (butun varaq bir sahifada o'n minglab bo'sh
+ * qator bilan o'nlab MB bo'lishi mumkin). Bo'lak oxiri bo'sh bo'lsa — jadval tugagan.
+ */
+async function fetchSheetHtmlRows(id: string, gid: string): Promise<string[][]> {
+  const map = new Map<number, string[]>();
+  for (let page = 0; page < HTML_MAX_PAGES; page++) {
+    const from = page * HTML_PAGE_ROWS + 1;
+    const to = from + HTML_PAGE_ROWS - 1;
+    const html = await fetchHtml(`${htmlViewUrl(id)}/sheet?headers=false&gid=${gid}&range=A${from}:ZZ${to}`);
+    if (page === 0 && !isSheetHtml(html)) throw new SheetClosedError(SHARE_HINT);
+    const before = map.size;
+    parseSheetHtmlRows(html, map);
+    if (map.size === before) break; // varaq shu yerda tugagan
+    let tailFilled = false;
+    for (let r = to - 50; r < to && !tailFilled; r++) tailFilled = Boolean(map.get(r)?.some((v) => v.trim()));
+    if (!tailFilled) break;
+  }
+  return sheetRowsFromMap(map);
+}
+
+async function readSheetHtml(id: string, gid: string | null, accept: Accept): Promise<SheetRead> {
+  let list: Awaited<ReturnType<typeof fetchTabList>>;
+  try {
+    list = await fetchTabList(id);
+  } catch (err) {
+    if (err instanceof SheetClosedError) throw new SheetError(SHARE_HINT);
+    throw err;
+  }
+  const tabs = gid ? [list.tabs.find((t) => t.gid === gid) ?? { name: "", gid }] : list.tabs;
+  let first: SheetRead | null = null;
+  for (const t of tabs) {
+    const rows = await fetchSheetHtmlRows(id, t.gid);
+    const read: SheetRead = { rows, title: list.title, tab: t.name, gid: t.gid };
+    if (!accept || accept(rows)) return read;
+    first ??= read;
+  }
+  return first!;
 }
 
 /**
@@ -99,10 +200,11 @@ export type SheetSnapshot = SheetRead & {
 const MAX_EXPORT_BYTES = 8 * 1024 * 1024;
 const MAX_TABS_HTML = 9 * 1024 * 1024;
 
-export async function fetchSheetSnapshot(sheetUrl: string): Promise<SheetSnapshot> {
+export async function fetchSheetSnapshot(sheetUrl: string, columns?: ColumnNames): Promise<SheetSnapshot> {
   const source = parseSheetUrl(sheetUrl);
   if (!source) throw new SheetError("Google Sheets havolasi noto'g'ri");
-  const base = await readSheet(sheetUrl);
+  const base = await readSheet(sheetUrl, columns);
+  const mainGid = base.gid ?? (source.kind === "gsheet" ? source.gid : null);
   const out: SheetSnapshot = { ...base, tabs: [], css: "", xlsx: null, warnings: [] };
   if (source.kind !== "gsheet") {
     out.warnings.push("Havola Google jadvali emas — faqat qiymatlar saqlandi");
@@ -138,7 +240,7 @@ export async function fetchSheetSnapshot(sheetUrl: string): Promise<SheetSnapsho
         out.tabs.push({ name: e.name.slice(0, -5), html: sanitizeSheetHtml(html), main: false });
       }
       const main =
-        (source.gid && out.tabs.find((t) => t.html.includes(`id="${source.gid}R0"`))) ||
+        (mainGid && out.tabs.find((t) => t.html.includes(`id="${mainGid}R0"`))) ||
         out.tabs.find((t) => t.name === out.tab) ||
         out.tabs[0];
       if (main) {
@@ -182,10 +284,7 @@ async function fetchCsv(url: string): Promise<SheetRead> {
   }
   const type = res.headers.get("content-type") ?? "";
   if (res.status === 401 || res.status === 403 || res.status === 404 || type.includes("text/html")) {
-    throw new SheetError(
-      "Jadvalni o'qib bo'lmadi. Jadvalda «Ulashish → Havolaga ega har kim → Ko'ruvchi» yoqilganini tekshiring " +
-        "yoki .env ga service account kalitini qo'shing.",
-    );
+    throw new SheetClosedError(SHARE_HINT);
   }
   if (!res.ok) throw new SheetError(`Jadvalni yuklashda xato: HTTP ${res.status}`);
   const name = filenameFromDisposition(res.headers.get("content-disposition")).replace(/\.csv$/i, "");
@@ -249,16 +348,27 @@ async function sheetsGet<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function fetchViaApi(id: string, gid: string | null): Promise<SheetRead> {
+async function fetchViaApi(id: string, gid: string | null, accept: Accept): Promise<SheetRead> {
   const meta = await sheetsGet<{ properties?: { title?: string }; sheets: { properties: { sheetId: number; title: string } }[] }>(
     `${id}?fields=properties.title,sheets.properties(sheetId,title)`,
   );
-  const tab =
-    (gid && meta.sheets.find((s) => String(s.properties.sheetId) === gid)) || meta.sheets[0];
-  if (!tab) throw new SheetError("Jadvalda varaq topilmadi");
-  const range = encodeURIComponent(`'${tab.properties.title.replace(/'/g, "''")}'`);
-  const data = await sheetsGet<{ values?: string[][] }>(
-    `${id}/values/${range}?valueRenderOption=FORMATTED_VALUE`,
-  );
-  return { rows: data.values ?? [], title: meta.properties?.title ?? "", tab: tab.properties.title };
+  const picked = gid && meta.sheets.find((s) => String(s.properties.sheetId) === gid);
+  const tabs = picked ? [picked] : meta.sheets;
+  if (!tabs.length) throw new SheetError("Jadvalda varaq topilmadi");
+  let first: SheetRead | null = null;
+  for (const tab of tabs) {
+    const range = encodeURIComponent(`'${tab.properties.title.replace(/'/g, "''")}'`);
+    const data = await sheetsGet<{ values?: string[][] }>(
+      `${id}/values/${range}?valueRenderOption=FORMATTED_VALUE`,
+    );
+    const read: SheetRead = {
+      rows: data.values ?? [],
+      title: meta.properties?.title ?? "",
+      tab: tab.properties.title,
+      gid: String(tab.properties.sheetId),
+    };
+    if (!accept || accept(read.rows)) return read;
+    first ??= read;
+  }
+  return first!;
 }

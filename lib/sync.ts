@@ -107,7 +107,7 @@ export async function runSync(trigger: SyncTrigger): Promise<SyncOutcome | null>
 
     try {
       if (!settings.sheetUrl) throw new SheetError("Google Sheets havolasi kiritilmagan");
-      const rows = await fetchSheetRows(settings.sheetUrl);
+      const rows = await fetchSheetRows(settings.sheetUrl, settings.columns);
       // Qatorlar kuzatuvi: qaysi qator qachon paydo bo'ldi / yo'qoldi (arxivda ko'rsatiladi)
       try {
         const source = sheetSourceKey(settings.sheetUrl);
