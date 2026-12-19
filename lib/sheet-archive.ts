@@ -153,7 +153,7 @@ export async function archiveIfDueLocked(opts: { trigger: "salary" | "auto"; byN
   if (await SheetArchive.exists({ sourceKey: source, trigger: { $in: AUTO_TRIGGERS } })) return null;
   const candidates = await closedMonthsWithoutArchive();
   if (!candidates.length) return null;
-  const snap = await fetchSheetSnapshot(settings.sheetUrl);
+  const snap = await fetchSheetSnapshot(settings.sheetUrl, settings.columns);
   const month = pickArchiveMonth(candidates, `${snap.title} ${snap.tab}`);
   if (!month) return null;
   return saveArchive(settings, source, snap, { month, trigger: opts.trigger, byName: opts.byName ?? "", clear: true });
@@ -179,7 +179,7 @@ export async function archiveSheetNow(opts: { month: string; clear: boolean; byN
   await connectDB();
   if (!(await acquireSyncLock())) return { error: "Hozir Sheets tekshiruvi ketmoqda — birozdan keyin urinib ko‘ring" };
   try {
-    const snap = await fetchSheetSnapshot(settings.sheetUrl);
+    const snap = await fetchSheetSnapshot(settings.sheetUrl, settings.columns);
     return await saveArchive(settings, source, snap, { month: opts.month, trigger: "manual", byName: opts.byName, clear: opts.clear });
   } catch (err) {
     if (err instanceof SheetError) return { error: err.message };
